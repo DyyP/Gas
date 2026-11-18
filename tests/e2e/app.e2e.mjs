@@ -384,7 +384,7 @@ test('Analyse: vier Karten in neuer Reihenfolge, Heizkalender mit Vergleich, Tab
   await context.close();
 });
 
-test('Rückblick „Letzte 4 Wochen“: Kalenderwochen bis zur letzten Ablesung, Tippen wechselt m³ ↔ kWh (bleibt gemerkt)', async () => {
+test('Rückblick „Letzte 4 Wochen“: Ø pro Tag je Kalenderwoche bis zur letzten Ablesung, Tippen wechselt m³ ↔ kWh (bleibt gemerkt)', async () => {
   const { context, page, mock, problems } = await openApp();
   mock.constDays = true; // jeden Tag 1 m³ = 10,8 kWh, die letzten 3 Tage ohne Ablesung
   mock.readings.push({ id: 'w0000001', date: '2026-10-01', time: null, value: 2300 });
@@ -392,15 +392,17 @@ test('Rückblick „Letzte 4 Wochen“: Kalenderwochen bis zur letzten Ablesung,
   await page.locator('#weeksCard').waitFor();
   const vals = await page.$$eval('#weeksBars .wval', n => n.map(x => x.textContent));
   assert.equal(vals.length, 4);
-  assert.deepEqual(vals.slice(0, 2), ['7,0', '7,0'], 'volle Wochen: 7 Tage × 1 m³');
+  // jeden Tag 1 m³ → jede Woche mit Ablesung zeigt 1,00, auch eine angefangene; je nach Wochentag ist die laufende noch leer
+  assert.deepEqual(vals.slice(0, 3), ['1,00', '1,00', '1,00'], String(vals));
+  assert.ok(['1,00', '–'].includes(vals[3]), String(vals));
   const kws = await page.$$eval('#weeksBars .wkw', n => n.map(x => x.textContent));
   assert.ok(kws.every(k => /^KW \d{1,2}$/.test(k)));
   const lastRead = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
   const de = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
-  assert.match(await page.textContent('#weeksSum'), new RegExp(`m³ · abgelesen bis ${de(lastRead).replace(/\./g, '\\.')}`));
+  assert.match(await page.textContent('#weeksSum'), new RegExp(`Ø 4 Wochen: 1,00 m³ pro Tag · abgelesen bis ${de(lastRead).replace(/\./g, '\\.')}`));
   await page.click('#weeksCard');
-  assert.deepEqual((await page.$$eval('#weeksBars .wval', n => n.map(x => x.textContent))).slice(0, 2), ['76', '76'], '7 × 10,8 kWh');
-  assert.match(await page.textContent('#weeksSum'), /kWh · abgelesen/);
+  assert.deepEqual((await page.$$eval('#weeksBars .wval', n => n.map(x => x.textContent))).slice(0, 3), ['10,8', '10,8', '10,8'], '10,8 kWh pro Tag');
+  assert.match(await page.textContent('#weeksSum'), /10,8 kWh pro Tag · abgelesen/);
   assert.equal(await page.locator('#weeksUnit .on').textContent(), 'kWh');
   await page.reload();
   await page.locator('#weeksCard').waitFor();

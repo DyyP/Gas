@@ -74,7 +74,8 @@ export function renderMeter(dom, overview, pending, today, nowMs = Date.now()) {
 }
 
 /**
- * Rückblick: die letzten 4 Kalenderwochen (Mo–So) – nur Fakten bis zur letzten Ablesung, keine Schätzung danach.
+ * Rückblick: die letzten 4 Kalenderwochen (Mo–So) als Durchschnitt pro Tag – so sind auch angefangene Wochen
+ * vergleichbar. Nur Fakten bis zur letzten Ablesung (abgelesene Tagesanteile), keine Schätzung danach.
  * Innerhalb eines Ablesezeitraums ist der Verbrauch nach Temperatur auf die Tage verteilt (Wochengrenzen).
  * unit: 'm3' | 'kWh'; onToggle wechselt die Einheit (ganze Karte antippen).
  */
@@ -106,9 +107,9 @@ export function renderWeeks(dom, overview, unit, onToggle) {
     }
     return { from: isoOfDay(from), to: isoOfDay(from + 6), kw: isoWeek(isoOfDay(from)), m3, kWh, measured, lastIn };
   });
-  const value = w => (kwh ? w.kWh : w.m3);
+  const value = w => (w.measured > 0 ? (kwh ? w.kWh : w.m3) / w.measured : 0); // pro abgelesenem Tag
   const max = Math.max(1e-9, ...weeks.map(value));
-  const fmtV = v => (kwh ? `${formatNumber(v, 0)}` : formatNumber(v, 1));
+  const fmtV = v => (kwh ? formatNumber(v, 1) : formatNumber(v, 2));
   for (const s of dom.weeksUnit.children) s.classList.toggle('on', s.dataset.unit === (kwh ? 'kWh' : 'm3'));
   dom.weeksBars.replaceChildren(
     ...weeks.map(w => {
@@ -126,8 +127,9 @@ export function renderWeeks(dom, overview, unit, onToggle) {
       );
     })
   );
-  const total = weeks.reduce((s, w) => s + value(w), 0);
-  dom.weeksSum.textContent = `4 Wochen: ${fmtV(total)} ${kwh ? 'kWh' : 'm³'} · abgelesen bis ${formatDate(lastDate)}`;
+  const measuredDays = weeks.reduce((s, w) => s + w.measured, 0);
+  const total = weeks.reduce((s, w) => s + (kwh ? w.kWh : w.m3), 0);
+  dom.weeksSum.textContent = `Ø 4 Wochen: ${fmtV(measuredDays > 0 ? total / measuredDays : 0)} ${kwh ? 'kWh' : 'm³'} pro Tag · abgelesen bis ${formatDate(lastDate)}`;
   dom.weeksCard.onclick = onToggle;
   dom.weeksCard.onkeydown = e => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -135,7 +137,7 @@ export function renderWeeks(dom, overview, unit, onToggle) {
       onToggle();
     }
   };
-  dom.weeksCard.setAttribute('aria-label', `Letzte 4 Wochen in ${kwh ? 'kWh' : 'Kubikmetern'} – antippen für ${kwh ? 'Kubikmeter' : 'kWh'}`);
+  dom.weeksCard.setAttribute('aria-label', `Letzte 4 Wochen, Durchschnitt pro Tag in ${kwh ? 'kWh' : 'Kubikmetern'} – antippen für ${kwh ? 'Kubikmeter' : 'kWh'}`);
 }
 
 export function renderIntervals(tbody, empty, intervals) {
