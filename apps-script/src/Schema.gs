@@ -77,7 +77,7 @@ function schema_() {
       columns: [
         { name: 'Datum', key: 'date', type: 'date', required: true, format: 'yyyy-mm-dd' },
         { name: 'Tm_C', key: 'tm', type: 'number', required: true, min: -50, max: 50, format: '0.0' },
-        { name: 'Quelle', format: TEXT },
+        { name: 'Quelle', key: 'source', type: 'text', format: TEXT },
         { name: 'Abgerufen_am', format: STAMP },
       ],
     },
@@ -127,20 +127,20 @@ function schema_() {
   ];
 }
 
-/** Einstellungen mit Typ und Vorgabe. Fehlende ergänzt setup(); vorhandene Werte bleiben. */
+/** Einstellungen mit Typ, Vorgabe und bei Zahlen erlaubtem Bereich. Fehlende ergänzt setup(); vorhandene Werte bleiben. */
 function settingDefs_() {
   return [
     { key: 'Mindestdatum', type: 'date', value: '', text: 'Frühestes erlaubtes Ablesedatum (z. B. Einzug), leer = keine Grenze' },
     { key: 'Zähler_aktuell', type: 'text', value: '', text: 'Zählernummer für neue Ablesungen aus der App (leer = ein Zähler)' },
-    { key: 'Plausi_max_m3_pro_Tag', type: 'number', value: 20, text: 'Ab diesem Verbrauch pro Tag fragt die App nach' },
-    { key: 'Platzhalter_Zustandszahl', type: 'number', value: 0.96, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
-    { key: 'Platzhalter_Brennwert_kWh_m3', type: 'number', value: 11.3, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
+    { key: 'Plausi_max_m3_pro_Tag', type: 'number', min: 0, max: 1000, value: 20, text: 'Ab diesem Verbrauch pro Tag fragt die App nach' },
+    { key: 'Platzhalter_Zustandszahl', type: 'number', min: 0.8, max: 1.1, value: 0.96, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
+    { key: 'Platzhalter_Brennwert_kWh_m3', type: 'number', min: 8, max: 13, value: 11.3, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
     { key: 'DWD_Station', type: 'text', value: '05906', text: 'DWD-Stationsnummer (05906 = Mannheim)' },
     { key: 'Wetter_ab', type: 'date', value: '2020-01-01', text: 'Wetterdaten und Normalwerte ab diesem Datum' },
-    { key: 'Heizgrenze_C', type: 'number', value: 15, text: 'Tagesmittel, ab dem nicht mehr geheizt wird – gilt, wenn Heizgrenze_aus_Daten = nein oder zu wenig Daten' },
+    { key: 'Heizgrenze_C', type: 'number', min: 5, max: 25, value: 15, text: 'Tagesmittel, ab dem nicht mehr geheizt wird – gilt, wenn Heizgrenze_aus_Daten = nein oder zu wenig Daten' },
     { key: 'Heizgrenze_aus_Daten', type: 'text', value: 'ja', text: '„ja“: Heizgrenze 10–18 °C aus deinen Ablesungen schätzen (ab 6 Zeiträumen) · „nein“: Heizgrenze_C verwenden' },
-    { key: 'Unsicherheit_Umrechnung_Prozent', type: 'number', value: 3, text: 'Unsicherheit von Brennwert × Zustandszahl in der Prognose, solange nicht aus der Rechnung' },
-    { key: 'Raumtemperatur_C', type: 'number', value: 20, text: 'Für die Gradtagzahl G20/15 (VDI 3807)' },
+    { key: 'Unsicherheit_Umrechnung_Prozent', type: 'number', min: 0, max: 20, value: 3, text: 'Unsicherheit von Brennwert × Zustandszahl in der Prognose, solange nicht aus der Rechnung' },
+    { key: 'Raumtemperatur_C', type: 'number', min: 10, max: 30, value: 20, text: 'Für die Gradtagzahl G20/15 (VDI 3807)' },
     { key: 'Grundpreis_Verteilung', type: 'text', value: 'Jahr', text: '„Jahr“: Monatspreis × 12 / 365 je Tag · „Kalendermonat“: Monatspreis / Tage des Monats' },
   ];
 }

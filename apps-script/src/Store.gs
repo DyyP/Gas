@@ -59,9 +59,9 @@ function readRows_(ss, tabName) {
     for (const c of cols) {
       const i = table.cols[c.name];
       const v = i === undefined ? null : parseCell_(c.type, r.v[i], norm_(r.d[i]));
-      const bad = typeof v === 'number' && (isNaN(v) || (c.min !== undefined && v < c.min) || (c.max !== undefined && v > c.max));
+      const bad = isBad_(c, v);
       if (bad || (v === null && c.required)) {
-        const why = v === null ? 'fehlt' : 'ungültig' + (c.min !== undefined ? ' (erlaubt ' + deRange_(c) + ')' : '');
+        const why = v === null ? 'fehlt' : 'ungültig' + allowed_(c);
         if (c.required) {
           skip = c.name + ' ' + why;
           break;
@@ -78,8 +78,13 @@ function readRows_(ss, tabName) {
   return { rows: rows, hints: hints };
 }
 
-function deRange_(c) {
-  return String(c.min).replace('.', ',') + '–' + String(c.max).replace('.', ',');
+/** Keine Zahl oder außerhalb des erlaubten Bereichs? (def: Spalte oder Einstellung mit min/max) */
+function isBad_(def, v) {
+  return typeof v === 'number' && (isNaN(v) || v < def.min || v > def.max); // Vergleich mit undefined ist immer falsch
+}
+
+function allowed_(def) {
+  return def.min === undefined ? '' : ' (erlaubt ' + String(def.min).replace('.', ',') + '–' + String(def.max).replace('.', ',') + ')';
 }
 
 const byFrom_ = (a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0);
@@ -100,8 +105,9 @@ function readSettings_(ss) {
   for (const def of settingDefs_()) {
     const cell = cells[def.key];
     const v = cell ? parseCell_(def.type, cell.raw, cell.text) : null;
-    if (typeof v === 'number' && isNaN(v)) hints.push({ level: 'warn', text: 'Einstellung „' + def.key + '“ ist ungültig – Vorgabe gilt.' });
-    values[def.key] = v === null || (typeof v === 'number' && isNaN(v)) ? def.value : v;
+    const bad = isBad_(def, v);
+    if (bad) hints.push({ level: 'warn', text: 'Einstellung „' + def.key + '“ ist ungültig' + allowed_(def) + ' – Vorgabe gilt.' });
+    values[def.key] = v === null || bad ? def.value : v;
   }
   return { values: values, hints: hints };
 }
@@ -147,10 +153,12 @@ function readPeriods_(ss) {
   return { periods: periods, hints: res.hints };
 }
 
-/** Wetter als { map: {iso: tm}, last }. */
-function readWeather_(ss) {
+/** Wetter als { map: {iso: tm}, last } – mit station nur Werte dieser Station. */
+function readWeather_(ss, station) {
   const map = {};
-  readRows_(ss, 'Wetter').rows.forEach(r => (map[r.date] = r.tm));
+  readRows_(ss, 'Wetter').rows.forEach(r => {
+    if (!station || r.source === 'DWD ' + station) map[r.date] = r.tm;
+  });
   return { map: map, last: Object.keys(map).sort().pop() || null };
 }
 
@@ -162,16 +170,21 @@ function writeWeather_(ss, map, station) {
   writeTable_(ss, 'Wetter', rows);
 }
 
-/** Ersetzt alle Datenzeilen eines System-Tabs (Kopfzeile bleibt). */
+/** Neue Tabs haben 1000 Zeilen; darüber hinaus lässt sich erst schreiben, wenn Zeilen angefügt sind. */
+function ensureRows_(sheet, need) {
+  const max = sheet.getMaxRows();
+  if (max < need) sheet.insertRowsAfter(max, need - max);
+}
+
+/** Ersetzt alle Datenzeilen eines System-Tabs (Kopfzeile bleibt). Erst schreiben, dann den Überhang leeren: nie ein leerer Tab. */
 function writeTable_(ss, tabName, rows) {
   const sheet = sheet_(ss, tabName);
   const width = sheet.getLastColumn();
   const old = sheet.getLastRow();
-  if (old > 1) sheet.getRange(2, 1, old - 1, width).clearContent();
-  if (!rows.length) return;
-  const need = rows.length + 1;
-  if (sheet.getMaxRows() < need) sheet.insertRowsAfter(sheet.getMaxRows(), need - sheet.getMaxRows());
-  sheet.getRange(2, 1, rows.length, width).setValues(rows.map(r => r.concat(new Array(Math.max(0, width - r.length)).fill('')).slice(0, width)));
+  const end = rows.length + 1;
+  ensureRows_(sheet, end);
+  if (rows.length) sheet.getRange(2, 1, rows.length, width).setValues(rows.map(r => r.concat(new Array(Math.max(0, width - r.length)).fill('')).slice(0, width)));
+  if (old > end) sheet.getRange(end + 1, 1, old - end, width).clearContent();
 }
 
 /**
@@ -192,6 +205,7 @@ function appendReading_(ss, r, existing) {
   put('Erfasst_am', now_());
   const sheet = table.sheet;
   const newRow = sheet.getLastRow() + 1;
+  ensureRows_(sheet, newRow);
   sheet.getRange(newRow, 1, 1, row.length).setValues([row]);
   const latest = existing.reduce((m, x) => Math.max(m, x.t), -Infinity);
   if (r.t >= latest) return newRow;

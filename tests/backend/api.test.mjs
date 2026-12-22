@@ -228,7 +228,7 @@ test('Übersicht: rückläufiger Stand von Hand → Hinweis, Zeitraum ignoriert;
   const o = b.post({ v: 1, key: b.key, action: 'overview' }).data.overview;
   assert.equal(o.intervals.length, 1);
   assert.equal(o.intervals[0].excluded, true);
-  assert.match(o.hints.map(h => h.text).join(), /kleiner als am 01\.01\.2026/);
+  assert.match(o.hints.map(h => h.text).join(), /Zeile 3: Stand 1990,000 am 05\.01\.2026 passt nicht/);
 });
 
 test('Übersicht: Zählertausch – keine Intervalle über Zähler hinweg', () => {

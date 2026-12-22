@@ -1,40 +1,42 @@
 // Service Worker – nur für die App-Hülle (damit die App auch ohne Netz öffnet).
-// Strategie: Alle Dateien einer Version werden beim Installieren gemeinsam gespeichert und nur aus diesem einen
-// Cache ausgeliefert – nie eine Mischung aus alten und neuen Dateien (die legt die App lahm).
-// Neue Version: Der Browser prüft sw.js bei jedem Öffnen; BUILD (Prüfsumme aller Dateien, `node tools/stamp.mjs`)
-// macht jede Änderung an der App zu einer neuen sw.js → neuer Cache → die App lädt einmal neu.
+// Alle Dateien einer Version werden gemeinsam gespeichert und nur aus diesem einen Cache ausgeliefert – nie eine
+// Mischung aus alten und neuen Dateien. Der Browser prüft dabei jede Datei gegen ihre Prüfsumme: Liefert GitHub
+// kurz nach einem Update noch eine alte Datei, schlägt die Installation fehl, die bisherige Version bleibt aktiv
+// und der Browser versucht es beim nächsten Öffnen erneut.
 // Ausnahme config.js: Netz zuerst (die URL wird direkt auf GitHub geändert). Anfragen an Google fasst er nicht an.
-const VERSION = '1.4.0-m6'; // = APP_VERSION in js/version.js (wird getestet)
-const BUILD = '50424ca4cd56'; // Prüfsumme der Dateien – wird von tools/stamp.mjs gesetzt (CI prüft)
-const CACHE = `gas-shell-${VERSION}-${BUILD}`;
-const SHELL = [
-  './',
-  './index.html',
-  './app.css',
-  './config.js',
-  './manifest.webmanifest',
-  './js/guard.js',
-  './js/main.js',
-  './js/version.js',
-  './js/storage.js',
-  './js/format.js',
-  './js/plausi.js',
-  './js/api.js',
-  './js/queue.js',
-  './js/render.js',
-  './js/charts.js',
-  './js/diagramme.js',
-  './icons/apple-touch-icon.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-];
+
+// GENERIERT mit `node tools/stamp.mjs` (nach jeder Änderung in docs/; die Tests prüfen es)
+const BUILD = '481c79c724ef';
+const SHELL = {
+  './app.css': 'sha256-gDvjrARrVvlPVoDO1htX9+0nuzUa69h1LZWWZJQ8DVk=',
+  './icons/apple-touch-icon.png': 'sha256-y06qYyC0sA7G9UnOfPlNlKPbWIKqlTs9aPaVo/vIElw=',
+  './icons/icon-192.png': 'sha256-mDX4ku1rV7dnkIGvq4iusETqoE/Lw+3bWP6boxCNJZ8=',
+  './icons/icon-512.png': 'sha256-44kpz/wCXZUcJDO09wq98IJKG0OrTcFVcJjfnlK7fJ4=',
+  './index.html': 'sha256-xn3/CkHWkPuWJzGl8yfGMzCHXLmUKO5+y+ZgKRC5CBs=',
+  './js/api.js': 'sha256-wYbopNSkIjBER9TyTwuKZE1OlEvAfW8UNDugchUeCKo=',
+  './js/charts.js': 'sha256-+pl1l/WATG7sX1UoChQxEGPysCu+Pey8+9dHzYolxZ8=',
+  './js/diagramme.js': 'sha256-q0FWAKYQmDZdSpl6ixEdYYDbRWJUoExw/ph1XkDN4Eg=',
+  './js/format.js': 'sha256-BP+jQldoDp6d5I21Oy0aG84LWphWTpD41WQ3P30X53I=',
+  './js/guard.js': 'sha256-IsrbxpUrHQYvkyKH2DUYEMbt6OuMyNtoRP9WEV30TXA=',
+  './js/main.js': 'sha256-kHpE5Xd6Kfvpbl/KiojZChnkCRhi2YrS3jhWgjbO3Mw=',
+  './js/plausi.js': 'sha256-nKOYoA48iR7Lv01XzCDA+RzJ47eWec0GGeXpS81TUT0=',
+  './js/queue.js': 'sha256-vEY9KiRh0nRx8jm6eV/4ENkZiT7F+BA5FI5O81N925A=',
+  './js/render.js': 'sha256-+HIzG02bcevxLv5GHGk+vzVghTI9QE2lTa2sUcrFICE=',
+  './js/storage.js': 'sha256-lCwO6ee54FGzUjNDs1W47eq3+p2KEuJ8c5dvPBEf840=',
+  './js/version.js': 'sha256-n14sfk2Chb8JAcW9Tjq2YUXCOPSjLeJ8SaPHB1a/Pdk=',
+  './manifest.webmanifest': 'sha256-3ep6mR+o+yTyC2jw3IqAexChdqAW8iT7PCN8C5fBUBQ=',
+};
+// ENDE GENERIERT
+
+const CACHE = `gas-shell-${BUILD}`;
 const CONFIG_TIMEOUT_MS = 3000;
 
 self.addEventListener('install', event => {
+  const files = Object.entries(SHELL).map(([url, integrity]) => new Request(url, { cache: 'reload', integrity }));
   event.waitUntil(
     caches
       .open(CACHE)
-      .then(cache => cache.addAll(SHELL.map(url => new Request(url, { cache: 'reload' }))))
+      .then(cache => cache.addAll([...files, new Request('./config.js', { cache: 'reload' })]))
       .then(() => self.skipWaiting())
   );
 });
@@ -55,39 +57,26 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return; // API & Fremdes: direkt ans Netz
   const scope = self.registration.scope;
   const key = req.mode === 'navigate' ? new URL('./index.html', scope).href : url.origin + url.pathname;
-  event.respondWith(key === new URL('./config.js', scope).href ? networkFirst(req, key) : cacheFirst(req, key));
+  event.respondWith(key === new URL('./config.js', scope).href ? networkFirst(key) : cacheFirst(key));
 });
 
-async function cacheFirst(req, key) {
-  const cache = await caches.open(CACHE);
-  const hit = await cache.match(key);
-  if (hit) return hit;
-  try {
-    return await fetch(req, { cache: 'no-cache' });
-  } catch {
-    return offline();
-  }
+/** Vom Server holen (am Browser-Cache vorbei) und merken. */
+async function fromNetwork(cache, key) {
+  const res = await fetch(key, { cache: 'no-cache' });
+  if (res.ok) await cache.put(key, res.clone());
+  return res;
 }
 
-async function networkFirst(req, key) {
+async function cacheFirst(key) {
   const cache = await caches.open(CACHE);
-  const network = fetch(req, { cache: 'no-cache' }).then(res => {
-    if (res.ok && res.type === 'basic') cache.put(key, res.clone());
-    return res;
-  });
-  try {
-    const res = await Promise.race([network, new Promise(resolve => setTimeout(resolve, CONFIG_TIMEOUT_MS, null))]);
-    if (res) return res;
-  } catch {
-    /* offline → Cache */
-  }
-  const hit = await cache.match(key);
-  if (hit) return hit;
-  try {
-    return await network;
-  } catch {
-    return offline();
-  }
+  return (await cache.match(key)) || fromNetwork(cache, key).catch(offline);
+}
+
+async function networkFirst(key) {
+  const cache = await caches.open(CACHE);
+  const network = fromNetwork(cache, key).catch(() => null);
+  const timeout = new Promise(resolve => setTimeout(resolve, CONFIG_TIMEOUT_MS, null));
+  return (await Promise.race([network, timeout])) || (await cache.match(key)) || (await network) || offline();
 }
 
 function offline() {

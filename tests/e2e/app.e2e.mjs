@@ -2,6 +2,7 @@
 //   node --test tests/e2e/app.e2e.mjs        (Screenshots: E2E_SHOTS=Ordner)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer } from '../../tools/serve.mjs';
@@ -11,6 +12,7 @@ const { chromium } = require('playwright');
 const API = 'https://script.google.com/macros/s/TEST/exec';
 const KEY = 'test-schluessel';
 const SHOTS = process.env.E2E_SHOTS;
+const NOW = Date.parse('2026-12-22T17:30:00Z'); // feste Uhr in Attrappe und Browser – die Tests hängen nicht vom Kalender ab
 
 let server;
 let base;
@@ -28,11 +30,11 @@ after(async () => {
 
 /** Simulierter Server mit echten Regeln (vereinfacht): Schlüssel, Duplikate per ID, Plausibilität. */
 function mockServer() {
-  const m = { offline: false, readings: [], calls: [], forceError: null, estimate: false, constDays: false };
+  const m = { offline: false, readings: [], calls: [], forceError: null, delay: {}, estimate: false, constDays: false };
   // Tageswerte der letzten 800 Tage bis heute; die letzten 3 Tage ohne Ablesung. Temperatur jahreszeitlich.
   m.days = () => {
     const n = 800;
-    const now = Date.now();
+    const now = NOW;
     const start = new Date(now - (n - 1) * 864e5).toISOString().slice(0, 10);
     const cols = { start, m3: [], kWh: [], tm: [], covered: [] };
     for (let i = 0; i < n; i++) {
@@ -58,10 +60,10 @@ function mockServer() {
       const b = sorted[i];
       const days = (Date.parse(`${at(b)}:00Z`) - Date.parse(`${at(a)}:00Z`)) / 864e5;
       const m3 = b.value - a.value;
-      intervals.unshift({ from: a.date, to: b.date, fromTime: a.time, toTime: b.time, days, m3, m3PerDay: m3 / days, kWh: m3 * 10.8, kWhPerDay: (m3 * 10.8) / days, meter: '', excluded: false, conversion: 'Platzhalter', tmean: 12.5 - (m3 * 10.8) / days / 3.855 });
+      intervals.unshift({ from: a.date, to: b.date, fromTime: a.time, toTime: b.time, days, m3, m3PerDay: m3 / days, kWh: m3 * 10.8, kWhPerDay: (m3 * 10.8) / days, meter: '', excluded: false, conversion: 'Platzhalter' });
     }
     return {
-      generatedAt: new Date().toISOString(), today: new Date().toISOString().slice(0, 10), api: 1, schema: 6,
+      generatedAt: new Date(NOW).toISOString(), today: new Date(NOW).toISOString().slice(0, 10), api: 1, schema: 7,
       settings: { minDate: '2025-11-01', maxPerDay: 20, meter: '' },
       last: last && { date: last.date, time: last.time, value: last.value, meter: '' },
       readingsCount: m.readings.length, intervals,
@@ -73,7 +75,7 @@ function mockServer() {
         {
           name: 'Octopus 2025/26', start: '2025-11-01', end: '2026-10-31', status: 'beendet', complete: true, totalDays: 365, elapsedDays: 365, measuredUntil: '2026-10-31',
           m3: 429.403, kWh: 4658.2, costWork: 464.88, costBase: 173.88, cost: 638.76, paymentsCount: 12, paymentsPaid: 793.08, paymentsCountTotal: 12, balance: -154.32,
-          forecast: { kWh: { p10: 4474, p50: 4652, p80: 4766, p90: 4833 }, cost: { p10: 620.39, p50: 638.19, p80: 649.57, p90: 656.2 }, balance: { p10: -172.69, p50: -154.89, p80: -143.51, p90: -136.88 }, paymentsTotal: 793.08, paymentsCount: 12, measuredShare: 1, unknownDays: 0, climateYears: 6, mainUncertainty: 'Umrechnung', recommendation: null,
+          forecast: { kWh: { p10: 4474, p50: 4652, p80: 4766, p90: 4833 }, cost: { p10: 620.39, p50: 638.19, p80: 649.57, p90: 656.2 }, balance: { p10: -172.69, p50: -154.89, p80: -143.51, p90: -136.88 }, paymentsTotal: 793.08, paymentsCount: 12, mainUncertainty: 'Umrechnung', recommendation: null,
             measuredUntil: '2026-10-31', actual: [{ date: '2025-11-01', cost: 1.2 }, { date: '2026-02-01', cost: 330 }, { date: '2026-10-31', cost: 638.29 }],
             trajectory: [{ date: '2026-10-31', p10: 620.39, p50: 638.19, p90: 656.2 }],
             paymentSteps: Array.from({ length: 12 }, (_, i) => ({ date: new Date(Date.UTC(2025, 10 + i, 14)).toISOString().slice(0, 10), sum: Math.round(66.09 * (i + 1) * 100) / 100 })) },
@@ -81,25 +83,25 @@ function mockServer() {
         {
           name: 'MVV 2026/27', start: '2026-11-01', end: '2027-10-31', status: 'läuft', complete: false, totalDays: 365, elapsedDays: 8, measuredUntil: '2026-11-07',
           m3: 8.105, kWh: 87.9, costWork: 12.4, costBase: 3.91, cost: 16.31, paymentsCount: 1, paymentsPaid: 30, paymentsCountTotal: 12, balance: -13.69,
-          forecast: { kWh: { p10: 3764, p50: 4345, p80: 4920, p90: 5348 }, cost: { p10: 709.28, p50: 791.26, p80: 872.32, p90: 932.59 }, balance: { p10: 349.28, p50: 431.26, p80: 512.32, p90: 572.59 }, paymentsTotal: 360, paymentsCount: 12, measuredShare: 0.02, unknownDays: 357.5, climateYears: 6, mainUncertainty: 'Wetter', recommendation: { remaining: 11, current: 30, balanced: 70, safe: 77 },
+          forecast: { kWh: { p10: 3764, p50: 4345, p80: 4920, p90: 5348 }, cost: { p10: 709.28, p50: 791.26, p80: 872.32, p90: 932.59 }, balance: { p10: 349.28, p50: 431.26, p80: 512.32, p90: 572.59 }, paymentsTotal: 360, paymentsCount: 12, mainUncertainty: 'Wetter', recommendation: { remaining: 11, current: 30, balanced: 70, safe: 77 },
             measuredUntil: '2026-11-07', actual: [{ date: '2026-11-01', cost: 2 }, { date: '2026-11-07', cost: 16.47 }],
             trajectory: [{ date: '2026-11-07', p10: 16.4, p50: 16.5, p90: 16.6 }, { date: '2027-01-31', p10: 250, p50: 290, p90: 330 }, { date: '2027-10-31', p10: 709.28, p50: 791.26, p90: 932.59 }],
             paymentSteps: Array.from({ length: 12 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10 + i, 1)).toISOString().slice(0, 10), sum: 30 * (i + 1) })) },
-          forecastSeason: { kWh: { p10: 1440, p50: 2112, p80: 2600, p90: 2859 }, cost: { p10: 382, p50: 476, p80: 540, p90: 582 }, balance: { p10: 21.56, p50: 116.37, p80: 180, p90: 221.7 }, paymentsTotal: 360, paymentsCount: 12, measuredShare: 0.04, unknownDays: 357.5, climateYears: 6, mainUncertainty: 'Modell', recommendation: { remaining: 11, current: 30, balanced: 41, safe: 47 },
+          forecastSeason: { kWh: { p10: 1440, p50: 2112, p80: 2600, p90: 2859 }, cost: { p10: 382, p50: 476, p80: 540, p90: 582 }, balance: { p10: 21.56, p50: 116.37, p80: 180, p90: 221.7 }, paymentsTotal: 360, paymentsCount: 12, mainUncertainty: 'Modell', recommendation: { remaining: 11, current: 30, balanced: 41, safe: 47 },
             measuredUntil: '2026-11-07', actual: [{ date: '2026-11-01', cost: 2 }, { date: '2026-11-07', cost: 16.47 }],
             trajectory: [{ date: '2026-11-07', p10: 16.4, p50: 16.5, p90: 16.6 }, { date: '2027-01-31', p10: 150, p50: 190, p90: 230 }, { date: '2027-10-31', p10: 382, p50: 476, p90: 582 }],
             paymentSteps: Array.from({ length: 12 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10 + i, 1)).toISOString().slice(0, 10), sum: 30 * (i + 1) })) },
         },
       ],
       weather: { last: '2026-11-07', station: '05906' },
-      model: { a: 0.3554, aKWh: 3.855, b: 0, theta: 12.5, thetaSource: 'Daten', n: 24, excluded: 0, coverage: 1.091, cv: 0.291, relSeA: 0.039 },
+      model: { a: 0.3554, aKWh: 3.855, b: 0, theta: 12.5, thetaSource: 'Daten', n: 24, excluded: 0, coverage: 1.091, cv: 0.291 },
       rating: { level: 'grün', text: 'Belastbar: 24 Ablesezeiträume, mehr als eine ganze Heizsaison. Streuung um das Modell 29 %, Unsicherheit des Verbrauchs je Heizgradtag ±4 %.' },
       hints: [{ level: 'info', text: 'kWh mit Platzhalter' }],
       insights: {
         tariffNow: { ap: 14.1, gp: 14.88, name: 'MVV', basePerDay: 0.4892 },
         factorNow: 10.848,
         days: m.days(),
-        level: { source: 'Faktor', factor: 0.468, theta: 12.5, a: 0.1664, aKWh: 1.806, b: 0, n: 5, from: '2026-08-01', to: '2026-11-08', expectedKWh: 342, actualKWh: 160 },
+        level: { source: 'Faktor', factor: 0.468, theta: 12.5, a: 0.1664, aKWh: 1.806, b: 0, n: 5, from: '2026-08-01', to: '2026-11-08' },
         ...(m.estimate && last
           ? { estimate: { since: last.date, sinceTime: last.time, hours: 8, lastValue: last.value, m3: 1.066, sd: 0.799, value: last.value + 1.066, tmToday: 3.5, m3PerDay: 3.198, kWhPerDay: 34.7, eurPerDay: 5.38 } }
           : {}),
@@ -131,17 +133,19 @@ function mockServer() {
   return m;
 }
 
-async function openApp({ key = KEY, serviceWorkers = 'block' } = {}) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+async function openApp({ key = KEY, fixedClock = true } = {}) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block', locale: 'de-DE', timezoneId: 'Europe/Berlin' });
   const mock = mockServer();
   const problems = [];
   await context.route('https://script.google.com/**', async route => {
     if (mock.offline) return route.abort('internetdisconnected');
     const body = JSON.parse(route.request().postData() || '{}');
+    if (mock.delay[body.action]) await new Promise(r => setTimeout(r, mock.delay[body.action]));
     return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(mock.handle(body)) });
   });
   if (key) await context.addInitScript(k => localStorage.setItem('gas.key', JSON.stringify(k)), key);
   const page = await context.newPage();
+  if (fixedClock) await page.clock.setFixedTime(NOW);
   page.on('console', msg => {
     if (msg.type() === 'error' && !/internetdisconnected|ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(msg.text())) problems.push(msg.text());
   });
@@ -188,7 +192,7 @@ test('Online speichern: Komma-Eingabe, Uhrzeit heute, Anzeige aktualisiert', asy
 });
 
 test('Mehrere Ablesungen pro Tag: Uhrzeit läuft mit, ist änderbar, bei Nachträgen freiwillig oder nötig', async () => {
-  const { context, page, mock, problems } = await openApp();
+  const { context, page, mock, problems } = await openApp({ fixedClock: false });
   await page.clock.install({ time: new Date('2026-12-22T18:30:00+01:00') });
   mock.readings.push({ id: 'm0000001', date: '2026-12-20', time: null, value: 2400 });
   await page.reload();
@@ -238,13 +242,13 @@ test('Mehrere Ablesungen pro Tag: Uhrzeit läuft mit, ist änderbar, bei Nachtr�
   await context.close();
 });
 
-test('Skript im Sheet noch ohne Mehrfach-Ablesungen: Hinweis, Analyse bleibt nutzbar', async () => {
+test('Skript im Sheet eine Stufe älter: Hinweis, Analyse bleibt nutzbar', async () => {
   const { context, page, mock } = await openApp();
   const orig = mock.overview;
-  mock.overview = () => ({ ...orig(), schema: 5 });
+  mock.overview = () => ({ ...orig(), schema: 6 });
   await page.reload();
   await page.click('#tab-prognose');
-  await page.locator('#hintsList', { hasText: 'Mehrere Ablesungen pro Tag gehen erst nach dem Update' }).waitFor();
+  await page.locator('#hintsList', { hasText: 'älteren Stand' }).waitFor();
   await page.click('#tab-analyse');
   await page.locator('#aMonths').waitFor();
   await context.close();
@@ -257,18 +261,88 @@ test('Offline speichern: wartet lokal, wird bei Verbindung genau einmal gesendet
   await page.fill('#value', '2310');
   await page.click('#saveBtn');
   await msg(page).filter({ hasText: 'Offline gespeichert' }).waitFor();
-  await page.locator('#queueTitle', { hasText: '1 Ablesung warten' }).waitFor();
+  await page.locator('#queueTitle', { hasText: '1 Ablesung wartet' }).waitFor();
   assert.match(await page.textContent('#lastSub'), /noch nicht gesendet/);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, '2-offline.png'), fullPage: true });
   // Neu laden (App wurde geschlossen) – Eintrag ist noch da
   await page.reload();
-  await page.locator('#queueTitle', { hasText: '1 Ablesung warten' }).waitFor();
+  await page.locator('#queueTitle', { hasText: '1 Ablesung wartet' }).waitFor();
   mock.offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.locator('#queueCard').waitFor({ state: 'hidden' });
   assert.equal(mock.readings.length, 1);
   assert.equal(mock.calls.filter(c => c.action === 'addReading').length, 1);
   assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test('Speichern, während die Übersicht noch lädt: geht sofort raus, die ältere Antwort überschreibt nichts', async () => {
+  const { context, page, mock, problems } = await openApp();
+  await page.locator('#lastSub', { hasText: 'Noch keine Ablesung' }).waitFor();
+  mock.delay.overview = 1500; // Kaltstart: langsame Übersicht mit dem Stand von vor dem Speichern
+  const slow = page.waitForResponse(r => (r.request().postData() || '').includes('"overview"'));
+  const stale = mock.overview();
+  const orig = mock.handle;
+  mock.handle = body => (body.action === 'overview' ? { ok: true, v: 1, data: { overview: stale } } : orig(body));
+  await page.reload();
+  await page.fill('#value', '2310');
+  await page.click('#saveBtn');
+  await msg(page).filter({ hasText: 'Gespeichert ✓' }).waitFor({ timeout: 1200 });
+  await slow;
+  await page.waitForTimeout(100);
+  assert.match(await page.textContent('#lastText'), /2\.310,000/, 'neuer Stand bleibt sichtbar');
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test('Serverfehler heißt nicht „offline“; Eintrag lässt sich bearbeiten und verwerfen', async () => {
+  const { context, page, mock } = await openApp();
+  await page.locator('#lastSub', { hasText: 'Noch keine Ablesung' }).waitFor();
+  mock.forceError = { code: 'SERVER', message: 'Serverfehler: Blatt gesperrt' };
+  await page.fill('#time', '08:00');
+  await page.fill('#value', '2319,5');
+  await page.click('#saveBtn');
+  await msg(page).filter({ hasText: 'noch nicht im Sheet: Serverfehler: Blatt gesperrt' }).waitFor();
+  assert.equal(await page.isVisible('#netBadge'), false);
+  await page.click('#queueList button >> text=Bearbeiten');
+  assert.deepEqual([await page.inputValue('#date'), await page.inputValue('#time'), await page.inputValue('#value')], ['2026-12-22', '08:00', '2319,5']);
+  assert.equal(await page.isVisible('#queueCard'), false);
+  await page.fill('#value', '2310,2');
+  await page.click('#saveBtn');
+  await page.locator('#queueList', { hasText: '2.310,200' }).waitFor();
+  await page.click('#queueList button >> text=Verwerfen');
+  assert.equal(await page.isVisible('#queueCard'), false);
+  await context.close();
+});
+
+test('Neuer Schlüssel wird selbst geprüft; ein falscher ersetzt den gültigen nicht', async () => {
+  const { context, page, mock } = await openApp();
+  mock.delay.overview = 600;
+  await page.reload(); // Übersicht lädt noch mit dem gültigen Schlüssel
+  await page.click('#tab-einstellungen');
+  await page.click('#changeKeyBtn');
+  await page.fill('#keyInput', 'vertippt');
+  await page.click('#keyForm button[type=submit]');
+  await page.locator('#keyMsg', { hasText: 'falsch' }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('gas.key')), JSON.stringify(KEY));
+  assert.ok(!(await page.textContent('#msg')).includes('Verbunden'));
+  await context.close();
+});
+
+test('Browser-Speicher gesperrt: Wert bleibt im Feld, keine falsche Erfolgsmeldung', async () => {
+  const { context, page, mock } = await openApp();
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === 'gas.queue') throw new Error('QuotaExceeded');
+      return set.call(this, k, v);
+    };
+  });
+  await page.fill('#value', '2310');
+  await page.click('#saveBtn');
+  await msg(page).filter({ hasText: 'Nicht gespeichert: Der Browser-Speicher' }).waitFor();
+  assert.equal(await page.inputValue('#value'), '2310');
+  assert.equal(mock.calls.filter(c => c.action === 'addReading').length, 0);
   await context.close();
 });
 
@@ -303,6 +377,7 @@ test('Server-Rückfrage (Client kannte den Stand nicht) und Ablehnung', async ()
   await page.click('#saveBtn');
   await msg(page).filter({ hasText: 'Nicht gespeichert: Stand ist kleiner' }).waitFor();
   assert.equal(await page.isVisible('#queueCard'), false, 'abgelehnter Eintrag hängt nicht in der Warteschlange');
+  assert.equal(await page.inputValue('#value'), '10000', 'zum Korrigieren wieder im Formular');
   await context.close();
 });
 
@@ -356,6 +431,27 @@ test('Prognose und Einstellungen', async () => {
   await context.close();
 });
 
+test('Periode mit Lücken: Kopfzahl und Details gleich; fehlender Tarif wird benannt', async () => {
+  const { context, page, mock } = await openApp();
+  const orig = mock.overview;
+  mock.overview = () => {
+    const o = orig();
+    const ended = o.periods.find(p => p.status === 'beendet');
+    return { ...o, periods: [{ ...ended, complete: false, kWh: 1000, cost: 200 }, { ...ended, name: 'Ohne Tarif', forecast: null, tariffMissing: true }] };
+  };
+  mock.readings.push({ id: 'a0000001', date: '2026-12-01', time: null, value: 2300 });
+  await page.reload();
+  await page.click('#tab-prognose');
+  const none = await page.locator('#periodList .period', { hasText: 'Ohne Tarif' }).textContent();
+  const gap = await page.locator('#periodList .period', { hasNotText: 'Ohne Tarif' }).textContent();
+  assert.match(gap, /≈ 4\.652 kWh/);
+  assert.match(gap, /dort mit dem Modell geschätzt/);
+  assert.doesNotMatch(gap, /1\.000 kWh/);
+  assert.match(none, /kein Tarif eingetragen/);
+  assert.doesNotMatch(none, /Guthaben|Nachzahlung/);
+  await context.close();
+});
+
 test('Live-Zähler: geschätzter Stand jetzt mit Zählwerk, Unsicherheit und Kosten je Tag', async () => {
   const { context, page, mock, problems } = await openApp();
   mock.estimate = true;
@@ -403,7 +499,7 @@ test('Analyse: vier Karten in neuer Reihenfolge, Heizkalender mit Vergleich, Tab
   assert.equal(await page.getAttribute('#aMonths .seg button >> text=2025/26', 'aria-pressed'), 'true');
   assert.match(await text(page, '#aMonths'), /Heizjahr 2025\/26 \(Daten ab Dez\.? 25\): 1\.076 kWh – ▼ 14 % weniger/);
   // Heizkalender: aktuelle Saison oben, Vergleich darunter (Auswahl), nur Heizmonate Okt–Mai, gleiche Skala
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date(NOW).toISOString().slice(0, 10);
   const cur = Number(today.slice(5, 7)) >= 8 ? Number(today.slice(0, 4)) : Number(today.slice(0, 4)) - 1;
   const label = y => `${y}/${String(y + 1).slice(2)}`;
   assert.equal(await page.locator('#aCalendar svg').count(), 2, 'zwei Kalender');
@@ -413,9 +509,9 @@ test('Analyse: vier Karten in neuer Reihenfolge, Heizkalender mit Vergleich, Tab
   for (const mo of ['Jun', 'Jul', 'Aug']) assert.ok(!(await page.locator('#aCalendar svg text', { hasText: new RegExp(`^${mo}$`) }).count()), `${mo} ist kein Heizmonat`);
   const options = await page.$$eval('#aCalendar select option', o => o.map(x => x.textContent));
   assert.deepEqual(options, [`Saison ${label(cur - 1)}`, `Saison ${label(cur - 2)}`], 'vergangene Saisons, neueste zuerst');
-  assert.match(cal, new RegExp(`in ${label(cur - 1)} bis zum selben Tag`));
+  assert.match(cal, new RegExp(`in ${label(cur - 1)} im selben Zeitraum`));
   await page.selectOption('#aCalendar select', String(cur - 2));
-  assert.match(await text(page, '#aCalendar'), new RegExp(`in ${label(cur - 2)} bis zum selben Tag`));
+  assert.match(await text(page, '#aCalendar'), new RegExp(`in ${label(cur - 2)} im selben Zeitraum`));
   assert.equal(await page.inputValue('#aCalendar select'), String(cur - 2), 'Auswahl bleibt');
   assert.equal(await page.locator('#aCalendar rect.today-box').count(), 1, 'heute nur im aktuellen Kalender');
   // Kosten pro Tag nach dem Heizverhalten dieser Saison
@@ -461,7 +557,7 @@ test('Rückblick „Letzte 4 Wochen“: Ø pro Tag je Kalenderwoche bis zur letz
   assert.ok(['1,00', '–'].includes(vals[3]), String(vals));
   const kws = await page.$$eval('#weeksBars .wkw', n => n.map(x => x.textContent));
   assert.ok(kws.every(k => /^KW \d{1,2}$/.test(k)));
-  const lastRead = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
+  const lastRead = new Date(NOW - 3 * 864e5).toISOString().slice(0, 10);
   const de = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
   assert.match(await page.textContent('#weeksSum'), new RegExp(`Ø 4 Wochen: 1,00 m³ pro Tag · abgelesen bis ${de(lastRead).replace(/\./g, '\\.')}`));
   await page.click('#weeksCard');
@@ -582,4 +678,38 @@ test('Service Worker: App öffnet ohne Netz (Server weg) aus dem Cache', async (
   await page.locator('#readingForm').waitFor();
   assert.equal(await page.title(), 'Gaszähler');
   await context.close();
+});
+
+test('Service Worker: liefert der Server noch eine alte Datei, bleibt die bisherige Version aktiv; danach klappt das Update', async () => {
+  const overrides = {};
+  const srv = await startServer(0, { apiUrl: API, overrides });
+  const context = await browser.newContext({ serviceWorkers: 'allow' });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${srv.address().port}/`);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  const names = () => page.evaluate(() => caches.keys().then(async ks => {
+    const full = [];
+    for (const k of ks) if ((await (await caches.open(k)).keys()).length) full.push(k);
+    return full;
+  }));
+  const [first] = await names();
+  // Neue sw.js ist da, aber app.css passt nicht zur Prüfsumme (Auslieferung noch nicht überall angekommen)
+  const sw = fs.readFileSync(new URL('../../docs/sw.js', import.meta.url), 'utf8');
+  overrides['/sw.js'] = sw.replace(/const BUILD = '\w+'/, "const BUILD = 'neu'");
+  overrides['/app.css'] = 'body { color: red }';
+  const update = () => page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => 'ok', e => e.name));
+  await update();
+  await page.waitForTimeout(500);
+  assert.deepEqual(await names(), [first], 'alte Version unverändert');
+  delete overrides['/app.css'];
+  await update();
+  await page.waitForFunction(() => caches.keys().then(ks => ks.length === 1 && ks[0] === 'gas-shell-neu'));
+  // Beschädigter Zwischenspeicher: Seite und Dateien kommen wieder vom Server
+  await page.evaluate(() => caches.delete('gas-shell-neu'));
+  await page.reload();
+  await page.locator('#readingForm').waitFor();
+  assert.equal(await page.evaluate(() => window.gasStarted), true);
+  await context.close();
+  await new Promise(r => srv.close(r));
+  srv.closeAllConnections?.();
 });

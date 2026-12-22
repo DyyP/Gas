@@ -7,7 +7,7 @@ und am PC im Browser. Kostenlos, kein eigener Server:
 App (GitHub Pages, Ordner docs/)  ──POST──►  Google Apps Script (Web-App)  ──►  Google Sheet „GasWerte“
 ```
 
-**Stand: V1 / Meilenstein M6** – Ablesungen erfassen (auch offline, auch mehrere pro Tag), Tagesmitteltemperatur der DWD-Station Mannheim
+**Stand: V1 / Meilenstein M7** – Ablesungen erfassen (auch offline, auch mehrere pro Tag), Tagesmitteltemperatur der DWD-Station Mannheim
 (täglich automatisch, Historie ab 2020), Verbrauchsmodell mit Heizgrenze aus deinen Daten, Verbrauch modellgewichtet auf
 Tage verteilt, kWh und Kosten taggenau, **Prognose bis Periodenende** (Nachzahlung/Guthaben mit 80-%-Bereich, als
 Verlaufsdiagramm) wahlweise **langfristig oder „wie diese Saison“**, **Abschlagsempfehlung**, Ampel zur
@@ -33,8 +33,8 @@ Wetterdaten: Quelle **Deutscher Wetterdienst** (DWD Opendata, CC BY 4.0).
 4. Oben die Funktion **`setup`** auswählen → **Ausführen**. (Ergebnis steht im Ausführungsprotokoll. Über das Menü
    im Sheet – **Gaszähler → Einrichten / aktualisieren** – kommt es stattdessen als Meldung.)
    Google fragt nach Berechtigungen: **Berechtigungen prüfen** → dein Konto → bei „Google hat diese App nicht überprüft“
-   auf **Erweitert → Zu „…“ wechseln** → **Zulassen**. (Normal bei eigenen Skripten; das Skript bekommt nur Zugriff auf
-   Tabellen.)
+   auf **Erweitert → Zu „…“ wechseln** → **Zulassen**. (Normal bei eigenen Skripten. Es darf Tabellen bearbeiten,
+   Wetterdaten abrufen und täglich von selbst laufen.)
 5. Im **Ausführungsprotokoll** steht der **Schlüssel für die App** → in deinen Passwort-Manager kopieren.
    Später jederzeit im Sheet über **Gaszähler → Schlüssel anzeigen** (Sheet einmal neu laden, damit das Menü erscheint).
 
@@ -61,13 +61,15 @@ Nach ein bis zwei Minuten läuft die App unter **https://dyyp.github.io/Gas/**.
 
 ### 5. Daten im Sheet
 
-- **Ablesungen** nachtragen: direkt im Tab `Ablesungen` (Datum, Stand) oder über die App. Ein Stand pro Tag;
-  derselbe Wert noch einmal gesendet wird ignoriert. (Eine Spalte „ID“ aus älteren Versionen wird nicht mehr
+- **Ablesungen** nachtragen: direkt im Tab `Ablesungen` (Datum, Stand) oder über die App. Mehrere Stände
+  pro Tag brauchen eine Uhrzeit; ohne Uhrzeit gilt 12:00. Dieselbe Ablesung noch einmal gesendet wird ignoriert. (Eine Spalte „ID“ aus älteren Versionen wird nicht mehr
   gebraucht und kann gelöscht werden.)
 - **Einstellungen → Mindestdatum** auf das Einzugsdatum setzen.
 - **Tarife** (Arbeitspreis ct/kWh brutto, Grundpreis €/Monat brutto, je ab Datum), **Abschläge** (Betrag, Fälligkeitstag,
   ab Datum – eine neue Zeile je Änderung), **Perioden** (Abrechnungszeiträume), **Umrechnung** (Brennwert und Zustandszahl
   aus der Rechnung; bis dahin gelten die Platzhalter aus den Einstellungen).
+- **Neuer Gaszähler?** Unter **Einstellungen → Zähler_aktuell** die neue Nummer eintragen, bevor du den ersten Stand des
+  neuen Zählers speicherst (und bei den alten Ablesungen in der Spalte **Zähler** die alte Nummer, falls dort nichts steht).
 - Die Tabs **Wetter, Tage, Monate, Protokoll** schreibt das Skript selbst (Bearbeiten nur mit Warnung).
 - Spalte **Modell = „ausschließen“**: Der Zeitraum, der mit dieser Ablesung endet, zählt für Verbrauch und Kosten,
   aber nicht fürs Modell (z. B. Aufheizen nach Einzug).
@@ -104,6 +106,7 @@ Fehlende Tage (z. B. heute) werden vorläufig fortgeschrieben bzw. interpoliert 
 - [ ] Sheet-Link im privaten Browserfenster → nur „Zugriff anfordern“
 - [ ] App mit falschem Schlüssel → „Der Schlüssel ist falsch …“
 - [ ] Ablesung am PC und am iPhone speichern → Zeile im Sheet, Uhrzeit stimmt
+- [ ] In der Warteschlange: „Bearbeiten“ holt den Wert zurück ins Formular
 - [ ] Flugmodus: speichern → „Offline gespeichert“ → Flugmodus aus → App öffnen → genau **eine** neue Zeile
 - [ ] Unplausibler Wert (z. B. Komma vergessen) → Rückfrage
 - [ ] Einstellungen → „Verbindung testen“ → „Verbindung ok“
@@ -126,6 +129,8 @@ Fehlende Tage (z. B. heute) werden vorläufig fortgeschrieben bzw. interpoliert 
   Trigger (`script.scriptapp`, täglicher Lauf).
 - Die API kann **nur lesen und Ablesungen anhängen** – nichts ändern oder löschen. Korrekturen nur im Sheet.
 - Schlüssel: 122 Zufallsbit, im Anfrage-Body (nicht in der URL), Vergleich in konstanter Zeit.
+- Auf dem Gerät liegen Schlüssel, Warteschlange und letzte Übersicht unverschlüsselt im Browser-Speicher – wer dein
+  entsperrtes Gerät hat, kann sie lesen. Gerät verloren? Neuen Schlüssel erzeugen.
 - Schlüssel kompromittiert? Sheet → **Gaszähler → Neuen Schlüssel erzeugen** → auf allen Geräten neu eingeben.
 - Bitte Zwei-Faktor-Anmeldung bei Google **und** GitHub aktivieren.
 
@@ -137,7 +142,7 @@ Node ≥ 22, keine npm-Abhängigkeiten (Playwright nur für Browser-Tests/Icons)
 
 ```bash
 node tools/bundle.mjs              # apps-script/src → dist/Gaszaehler.gs
-node tools/stamp.mjs               # nach Änderungen in docs/: BUILD in sw.js setzen (CI prüft)
+node tools/stamp.mjs               # nach Änderungen in docs/: Dateiliste + Prüfsummen in sw.js (CI prüft)
 node --test "tests/**/*.test.mjs"  # Unit-, Backend- (mit Apps-Script-Attrappe) und Repo-Tests
 node --test tests/e2e/app.e2e.mjs  # Browser-Test mit simuliertem Server
 node tools/serve.mjs 8080          # docs/ lokal unter http://127.0.0.1:8080/

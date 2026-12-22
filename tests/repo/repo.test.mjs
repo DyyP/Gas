@@ -6,39 +6,14 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bundle } from '../../tools/bundle.mjs';
-import { buildHash, currentBuild } from '../../tools/stamp.mjs';
-import { APP_VERSION } from '../../docs/js/version.js';
+import { stampedSw } from '../../tools/stamp.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 
-test('Service-Worker-Version = App-Version', () => {
-  const m = /const VERSION = '([^']+)'/.exec(read('docs/sw.js'));
-  assert.equal(m[1], APP_VERSION);
-});
-
-test('Service Worker speichert alle JS-Module und Icons vor', () => {
-  const sw = read('docs/sw.js');
-  for (const f of fs.readdirSync(path.join(root, 'docs/js'))) assert.ok(sw.includes(`'./js/${f}'`), `fehlt im SHELL: js/${f}`);
-  for (const f of fs.readdirSync(path.join(root, 'docs/icons'))) assert.ok(sw.includes(`'./icons/${f}'`), `fehlt im SHELL: icons/${f}`);
-});
-
-test('Alle vorab gespeicherten Dateien des Service Workers existieren', () => {
-  const list = /const SHELL = \[([\s\S]*?)\];/.exec(read('docs/sw.js'))[1];
-  const files = [...list.matchAll(/'\.\/([^']*)'/g)].map(m => m[1]).filter(Boolean);
-  assert.ok(files.length > 10);
-  for (const f of files) assert.ok(fs.existsSync(path.join(root, 'docs', f)), `fehlt: docs/${f}`);
-});
-
-test('sw.js: BUILD passt zu den App-Dateien (node tools/stamp.mjs)', () => {
-  assert.equal(currentBuild(), buildHash());
-});
-
-test('sw.js liefert App-Dateien nur aus dem Cache der eigenen Version (keine Mischung alt/neu)', () => {
-  const sw = read('docs/sw.js');
-  assert.match(sw, /const CACHE = `gas-shell-\$\{VERSION\}-\$\{BUILD\}`/);
-  assert.match(sw, /cacheFirst\(req, key\)/);
-  assert.doesNotMatch(sw, /NETWORK_TIMEOUT_MS/);
+test('sw.js: Dateiliste und Prüfsummen passen zu docs/ (node tools/stamp.mjs)', () => {
+  assert.equal(read('docs/sw.js'), stampedSw());
+  for (const f of ['index.html', 'js/main.js', 'icons/icon-192.png']) assert.ok(read('docs/sw.js').includes(`'./${f}': 'sha256-`), f);
 });
 
 test('Keine Dateinamen, die Werbe-/Tracking-Blocker sperren (z. B. EasyPrivacy „/analyse.js“)', () => {

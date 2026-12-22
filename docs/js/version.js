@@ -1,3 +1,2 @@
-// Muss mit VERSION in sw.js übereinstimmen (wird getestet).
-export const APP_VERSION = '1.4.0-m6';
+export const APP_VERSION = '1.5.0'; // nur Anzeige; Updates erkennt der Browser an der Prüfsumme in sw.js
 export const API_VERSION = 1;

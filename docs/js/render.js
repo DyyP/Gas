@@ -129,7 +129,7 @@ export function renderWeeks(dom, overview, unit, onToggle) {
   );
   const measuredDays = weeks.reduce((s, w) => s + w.measured, 0);
   const total = weeks.reduce((s, w) => s + (kwh ? w.kWh : w.m3), 0);
-  dom.weeksSum.textContent = `Ø 4 Wochen: ${fmtV(measuredDays > 0 ? total / measuredDays : 0)} ${kwh ? 'kWh' : 'm³'} pro Tag · abgelesen bis ${formatDate(lastDate)}`;
+  dom.weeksSum.textContent = `Ø 4 Wochen: ${measuredDays > 0 ? fmtV(total / measuredDays) : '–'} ${kwh ? 'kWh' : 'm³'} pro Tag · abgelesen bis ${formatDate(lastDate)}`;
   dom.weeksCard.onclick = onToggle;
   dom.weeksCard.onkeydown = e => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -173,23 +173,19 @@ const STATE_TEXT = { pending: 'wartet auf Senden', confirm: 'Rückfrage', reject
 export function renderQueue(dom, entries, handlers) {
   dom.queueCard.hidden = entries.length === 0;
   const pending = entries.filter(e => e.state === 'pending').length;
-  dom.queueTitle.textContent = pending ? `${pending} Ablesung${pending === 1 ? '' : 'en'} warten` : 'Ablesungen prüfen';
+  dom.queueTitle.textContent = pending ? `${pending} Ablesung${pending === 1 ? ' wartet' : 'en warten'}` : 'Ablesungen prüfen';
   dom.flushBtn.hidden = pending === 0;
   dom.queueList.replaceChildren(
     ...entries.map(e => {
       const head = el('div', { text: `${formatDate(e.date)}${e.time ? ` ${e.time}` : ''}: ${formatNumber(e.value, 3)} m³ – ${STATE_TEXT[e.state] || e.state}` });
       const detail = e.error ? el('div', { class: 'small-text', text: e.error }) : null;
-      let actions = null;
-      if (e.state === 'confirm') {
-        actions = el(
-          'div',
-          { class: 'actions' },
-          el('button', { type: 'button', class: 'small', text: 'Stimmt, speichern', onclick: () => handlers.confirm(e.id) }),
-          el('button', { type: 'button', class: 'small secondary', text: 'Verwerfen', onclick: () => handlers.dismiss(e.id) })
-        );
-      } else if (e.state === 'rejected') {
-        actions = el('div', { class: 'actions' }, el('button', { type: 'button', class: 'small secondary', text: 'Ausblenden', onclick: () => handlers.dismiss(e.id) }));
-      }
+      const button = (text, onclick, cls = 'small secondary') => el('button', { type: 'button', class: cls, text, onclick });
+      const actions = handlers.isSending(e.id)
+        ? null
+        : el('div', { class: 'actions' },
+          e.state === 'confirm' ? button('Stimmt, speichern', () => handlers.confirm(e.id), 'small') : null,
+          button('Bearbeiten', () => handlers.edit(e.id)),
+          button('Verwerfen', () => handlers.dismiss(e.id)));
       return el('li', { class: e.state === 'rejected' ? 'error' : e.state === 'confirm' ? 'warn' : '' }, head, detail, actions);
     })
   );
@@ -205,12 +201,6 @@ const UNCERTAINTY_TEXT = {
 const euro0 = x => `${formatNumber(Math.round(Math.abs(x)), 0)} €`;
 /** Saldo als Text: negativ = Guthaben, positiv = Nachzahlung. */
 const saldoText = (v, approx = '') => (Math.abs(v) < 0.5 ? 'etwa ausgeglichen' : `${v < 0 ? 'Guthaben' : 'Nachzahlung'} ${approx}${euro0(v)}`);
-function bandText(lo, hi) {
-  if (lo >= 0) return `zwischen ${euro0(lo)} und ${euro0(hi)} Nachzahlung`;
-  if (hi <= 0) return `zwischen ${euro0(hi)} und ${euro0(lo)} Guthaben`;
-  return `zwischen ${euro0(lo)} Guthaben und ${euro0(hi)} Nachzahlung`;
-}
-
 function recommendationText(r) {
   if (r.balanced > r.current) return `Abschlag ${euro0(r.balanced)} statt ${euro0(r.current)} pro Monat → etwa ausgeglichen (mit Puffer: ${euro0(r.safe)})`;
   if (r.safe < r.current) return `Abschlag könnte auf ${euro0(r.safe)} sinken (inkl. Puffer) – derzeit ${euro0(r.current)}`;
@@ -259,28 +249,30 @@ function renderPeriod(p0, mode, level, onMode) {
   const facts = el('dl', { class: 'facts' });
   const fact = (k, v) => facts.append(el('dt', { text: k }), el('dd', { text: v }));
 
-  if (!f) {
+  const estimated = !!f && (p.status === 'läuft' || !p.complete); // Zahlen wie im Diagramm: gemessen + geschätzt
+  if (!f && !p.tariffMissing) {
     const text = p.status === 'läuft'
       ? p.balance < 0 ? `Bisher ${formatEuro(-p.balance)} mehr gezahlt als verbraucht` : `Bisher ${formatEuro(p.balance)} mehr verbraucht als gezahlt`
       : saldoText(p.balance);
     body.append(el('p', { class: p.status === 'läuft' ? 'balance-now' : `balance ${p.balance < 0 ? 'credit' : 'due'}`, text }));
   }
-  if (p.status === 'läuft' && f) {
+  if (estimated) {
     if (f.recommendation) body.append(el('p', { class: 'reco', text: recommendationText(f.recommendation) }));
     fact('Verbrauch', `≈ ${formatNumber(f.kWh.p50, 0)} kWh (${formatNumber(f.kWh.p10, 0)}–${formatNumber(f.kWh.p90, 0)})`);
     fact('Kosten', `≈ ${euro0(f.cost.p50)} (${euro0(f.cost.p10)}–${euro0(f.cost.p90)})`);
-    fact('Abschläge', `${euro0(f.paymentsTotal)} (${f.paymentsCount} × geplant)`);
-    fact('Bisher', `${formatEuro(p.cost)} Kosten, ${formatEuro(p.paymentsPaid)} gezahlt`);
+    fact('Abschläge', `${euro0(f.paymentsTotal)} (${f.paymentsCount} × ${p.status === 'läuft' ? 'geplant' : 'gezahlt'})`);
+    if (p.status === 'läuft') fact('Bisher', `${formatEuro(p.cost)} Kosten, ${formatEuro(p.paymentsPaid)} gezahlt`);
   } else {
     fact('Verbrauch', `${formatNumber(p.kWh, 0)} kWh (${formatNumber(p.m3, 1)} m³)`);
-    fact('Kosten', `${formatEuro(p.cost)} (Arbeit ${formatEuro(p.costWork)} + Grund ${formatEuro(p.costBase)})`);
+    fact('Kosten', p.tariffMissing ? '–' : `${formatEuro(p.cost)} (Arbeit ${formatEuro(p.costWork)} + Grund ${formatEuro(p.costBase)})`);
     fact('Abschläge', `${formatEuro(p.paymentsPaid)} (${p.paymentsCount} von ${p.paymentsCountTotal})`);
   }
   body.append(facts);
   const notes = [];
-  if (p.status === 'beendet') notes.push(p.complete ? 'Schätzung der Schlussrechnung.' : 'Für einen Teil der Periode fehlen Ablesungen – dort mit dem Modell geschätzt.');
+  if (p.status === 'beendet' && !(p.complete && p.tariffMissing)) notes.push(p.complete ? 'Schätzung der Schlussrechnung.' : `Für einen Teil der Periode fehlen Ablesungen – ${f ? 'dort mit dem Modell geschätzt' : 'dieser Verbrauch fehlt in der Summe'}.`);
   if (p.status === 'läuft') notes.push(`Abgelesen bis ${p.measuredUntil ? formatDate(p.measuredUntil) : '–'}.`);
-  if (p.status === 'läuft' && !f) notes.push('Für eine Prognose fehlt noch das Modell (siehe oben).');
+  if (p.tariffMissing) notes.push('Kosten fehlen, weil für einen Teil der Periode kein Tarif eingetragen ist (Sheet, Tab „Tarife“).');
+  else if (p.status === 'läuft' && !f) notes.push('Für eine Prognose fehlt noch das Modell (siehe oben).');
   if (f && f.mainUncertainty) notes.push(`Größte Unsicherheit: ${UNCERTAINTY_TEXT[f.mainUncertainty]}.`);
   body.append(el('p', { class: 'muted small-text', text: notes.join(' ') }));
   // Umschalter über Zahl und Diagramm – er ändert beides

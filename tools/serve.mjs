@@ -1,6 +1,6 @@
 // Kleiner statischer Server für docs/ (lokal testen, E2E-Tests).
 //   node tools/serve.mjs [port]
-// Mit GAS_API_URL=… wird config.js mit dieser URL ausgeliefert (nur für Tests).
+// Für Tests: apiUrl ersetzt config.js, overrides[Pfad] beliebige Dateien.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +16,8 @@ const TYPES = {
   '.svg': 'image/svg+xml',
 };
 
-export function startServer(port = 0, { apiUrl = process.env.GAS_API_URL } = {}) {
+export function startServer(port = 0, { apiUrl, overrides = {} } = {}) {
+  if (apiUrl) overrides['/config.js'] = `export const API_URL = ${JSON.stringify(apiUrl)};\n`;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     let rel = decodeURIComponent(url.pathname);
@@ -26,9 +27,9 @@ export function startServer(port = 0, { apiUrl = process.env.GAS_API_URL } = {})
       res.writeHead(403).end();
       return;
     }
-    if (apiUrl && rel === '/config.js') {
-      res.writeHead(200, { 'Content-Type': TYPES['.js'], 'Cache-Control': 'no-cache' });
-      res.end(`export const API_URL = ${JSON.stringify(apiUrl)};\n`);
+    if (rel in overrides) {
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(rel)], 'Cache-Control': 'no-cache' });
+      res.end(overrides[rel]);
       return;
     }
     fs.readFile(file, (err, data) => {

@@ -78,7 +78,8 @@ function checkNewReading_(r, readings, ctx) {
     throw apiError_('VALIDATION', 'Stand ist kleiner als am ' + when_(before) + ' (' + deNum_(before.value, 3) + ' m³)');
   }
   if (after && r.value > after.value) {
-    throw apiError_('VALIDATION', 'Stand ist größer als am ' + when_(after) + ' (' + deNum_(after.value, 3) + ' m³)');
+    const noon = after.date === r.date && after.minutes === null ? ' – dieser Eintrag hat keine Uhrzeit und gilt für 12:00; bitte im Sheet ergänzen' : '';
+    throw apiError_('VALIDATION', 'Stand ist größer als am ' + when_(after) + ' (' + deNum_(after.value, 3) + ' m³)' + noon);
   }
 
   if (!r.confirmed && ctx.maxPerDay > 0) {
@@ -131,7 +132,29 @@ function cleanReadings_(readings) {
     }
     out.push(r);
   }
-  return { readings: out, hints: hints };
+  return { readings: dropOutliers_(out, hints), hints: hints };
+}
+
+/**
+ * Entfernt einzelne Stände, die nicht zu ihren Nachbarn passen (Zahlendreher im Sheet) – sonst entstünde aus
+ * 2300 → 2130 → 2315 ein Scheinverbrauch von 185 statt 15 m³. Fällt der Stand und bleibt unten, ist das kein
+ * Ausreißer, sondern ein neu gestarteter Zähler: Den trennt readingPairs_.
+ */
+function dropOutliers_(readings, hints) {
+  const out = [];
+  const drop = r =>
+    hints.push({ level: 'warn', text: 'Ablesungen Zeile ' + r.row + ': Stand ' + deNum_(r.value, 3) + ' am ' + deDate_(r.date) + ' passt nicht zu den Ständen davor und danach – wird ignoriert. Bitte prüfen.' });
+  readings.forEach((r, i) => {
+    const prev = out[out.length - 1];
+    const next = readings[i + 1];
+    if (prev && next && prev.meter === r.meter && next.meter === r.meter && r.value < prev.value) {
+      const before = out[out.length - 2];
+      if (next.value >= prev.value) return drop(r); // r war zu niedrig
+      if (before && before.meter === r.meter && r.value >= before.value) drop(out.pop()); // prev war zu hoch
+    }
+    out.push(r);
+  });
+  return out;
 }
 
 /**
@@ -185,6 +208,16 @@ function readingPairs_(readings) {
   return { pairs: pairs, hints: hints };
 }
 
+/** Zähler, zu dem neue Ablesungen gehören: laut Einstellung, sonst der zuletzt abgelesene. */
+function currentMeter_(settings, readings) {
+  return norm_(settings.Zähler_aktuell) || (lastReading_(readings) || { meter: '' }).meter;
+}
+
+/** Neueste Ablesung (des Zählers, falls angegeben) oder null. */
+function lastReading_(readings, meter) {
+  return readings.reduce((last, r) => ((meter === undefined || r.meter === meter) && (!last || r.t > last.t) ? r : last), null);
+}
+
 /** Letzte Zeile mit from ≤ iso (Liste nach from sortiert) oder null. */
 function validAt_(rows, iso) {
   let hit = null;
@@ -198,13 +231,12 @@ function factorAt_(conversions, iso, placeholder) {
   return c ? { factor: c.z * c.hs, source: c.status || 'Tabelle' } : { factor: placeholder.z * placeholder.hs, source: 'Platzhalter' };
 }
 
-/** Zeiträume zwischen Ablesungen für die Anzeige (neueste zuerst); mit temps auch die mittlere Temperatur. */
-function buildIntervals_(pairs, conversions, placeholder, temps) {
+/** Zeiträume zwischen Ablesungen für die Anzeige (neueste zuerst). */
+function buildIntervals_(pairs, conversions, placeholder) {
   return pairs
     .map(p => {
       const days = p.b.t - p.a.t;
       const conv = factorAt_(conversions, p.b.date, placeholder);
-      const td = temps ? pairDays_(p, temps) : null;
       return {
         from: p.a.date,
         to: p.b.date,
@@ -218,7 +250,6 @@ function buildIntervals_(pairs, conversions, placeholder, temps) {
         kWhPerDay: round_((p.dv * conv.factor) / days, 2),
         conversion: conv.source,
         excluded: p.b.exclude === true,
-        tmean: td ? round_(td.reduce((s, x) => s + x.f * x.tm, 0) / days, 2) : null,
       };
     })
     .reverse();

@@ -1,41 +1,30 @@
-// Setzt BUILD in docs/sw.js auf eine Prüfsumme aller App-Dateien (außer sw.js und config.js).
-// Jede Änderung an der App ergibt so eine neue sw.js → Browser installieren die neue Version vollständig.
-//   node tools/stamp.mjs          → schreibt docs/sw.js
-//   node tools/stamp.mjs --check  → Fehler, wenn BUILD nicht passt (für CI)
+// Trägt alle App-Dateien mit Prüfsumme in docs/sw.js ein. Jede Änderung in docs/ ergibt so eine neue sw.js →
+// Browser installieren die neue Version vollständig und geprüft.
+//   node tools/stamp.mjs          → schreibt docs/sw.js (ob sie aktuell ist, prüfen die Tests)
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const swPath = path.join(root, 'docs', 'sw.js');
+const docs = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs');
+const swPath = path.join(docs, 'sw.js');
+const NOT_CACHED = ['sw.js', 'config.js']; // config.js: Netz zuerst, wird auf GitHub geändert
 
-export function buildHash() {
-  const sw = fs.readFileSync(swPath, 'utf8');
-  const list = /const SHELL = \[([\s\S]*?)\];/.exec(sw)[1];
-  const files = [...list.matchAll(/'\.\/([^']+)'/g)].map(m => m[1]).filter(f => f !== 'config.js').sort();
-  const h = crypto.createHash('sha256');
-  for (const f of files) h.update(f).update('\0').update(fs.readFileSync(path.join(root, 'docs', f))).update('\0');
-  // sw.js selbst ohne die BUILD-Zeile
-  h.update(sw.replace(/const BUILD = '[^']*';/, ''));
-  return h.digest('hex').slice(0, 12);
+/** docs/sw.js mit aktuellem Block GENERIERT. */
+export function stampedSw() {
+  const files = fs
+    .readdirSync(docs, { recursive: true })
+    .map(f => f.split(path.sep).join('/'))
+    .filter(f => /^[^.].*\.\w+$/.test(f) && !NOT_CACHED.includes(f))
+    .sort();
+  const shell = files.map(f => `  './${f}': 'sha256-${crypto.createHash('sha256').update(fs.readFileSync(path.join(docs, f))).digest('base64')}',`).join('\n');
+  const build = crypto.createHash('sha256').update(shell).digest('hex').slice(0, 12);
+  return fs
+    .readFileSync(swPath, 'utf8')
+    .replace(/const BUILD = [\s\S]*?\n\/\/ ENDE GENERIERT/, `const BUILD = '${build}';\nconst SHELL = {\n${shell}\n};\n// ENDE GENERIERT`);
 }
 
-export function currentBuild() {
-  return /const BUILD = '([^']*)';/.exec(fs.readFileSync(swPath, 'utf8'))[1];
-}
-
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
-  const want = buildHash();
-  if (process.argv.includes('--check')) {
-    if (currentBuild() !== want) {
-      console.error('docs/sw.js: BUILD ist nicht aktuell – `node tools/stamp.mjs` ausführen und committen.');
-      process.exit(1);
-    }
-    console.log('docs/sw.js: BUILD aktuell.');
-  } else {
-    fs.writeFileSync(swPath, fs.readFileSync(swPath, 'utf8').replace(/const BUILD = '[^']*';/, `const BUILD = '${want}';`));
-    console.log('BUILD =', want);
-  }
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  fs.writeFileSync(swPath, stampedSw());
+  console.log('docs/sw.js aktualisiert');
 }

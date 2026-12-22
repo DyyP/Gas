@@ -195,8 +195,6 @@ function seasonModel_(pairs, temps, m, today, settings, normalYearHgt) {
     from: isoFromDayNumber_(from),
     to: to,
     nSeason: rows.length,
-    expectedM3: sumW,
-    actualM3: sumY,
   });
 }
 

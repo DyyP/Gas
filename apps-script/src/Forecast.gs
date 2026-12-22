@@ -173,7 +173,7 @@ function forecastPeriod_(p, ctx) {
     let s2 = m ? m.s2 : 0;
     if (m && opts.model) {
       s2 = (m.s2 * m.dof) / (2 * gamma_(rnd, m.dof / 2)); // σ² aus skalierter inverser χ²-Verteilung
-      const k = s2 / m.s2;
+      const k = m.s2 > 0 ? s2 / m.s2 : 1;
       const z1 = normal_(rnd);
       const z2 = normal_(rnd);
       const l11 = Math.sqrt(Math.max(0, m.cov.aa * k));
@@ -228,9 +228,6 @@ function forecastPeriod_(p, ctx) {
     balance: band_(full.map(r => r.balance)),
     paymentsTotal: round_(paymentsTotal, 2),
     paymentsCount: all.length,
-    measuredShare: kWh.p50 > 0 ? round_(Math.min(1, acc.kWhM / kWh.p50), 3) : 1,
-    unknownDays: round_(acc.M1, 1),
-    climateYears: years.length,
     mainUncertainty: sources[0].width >= 1 ? sources[0].name : null,
     measuredUntil: measuredUntil,
     actual: actual,

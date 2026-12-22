@@ -29,7 +29,7 @@ function parseDwdKl_(text, fromIso) {
     const f = line.split(';');
     const d = (f[iDate] || '').trim();
     if (d.length !== 8 || d < from) continue;
-    const tm = Number((f[iTmk] || '').trim());
+    const tm = parseFloat(f[iTmk]); // leer → NaN, nicht 0 °C
     if (!isFinite(tm) || tm <= -999) continue;
     out.push({ date: d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8), tm: tm });
   }
@@ -83,22 +83,26 @@ function fetchDwdHistorical_(station, fromIso) {
 }
 
 /**
- * Ergänzt/aktualisiert den Tab „Wetter“. Historie wird nur geholt, wenn sie fehlt; die laufende Datei
- * jedes Mal (der DWD korrigiert jüngste Werte nachträglich). Rückgabe: Bericht als Text.
+ * Ergänzt/aktualisiert den Tab „Wetter“. Historie wird nur geholt, wenn sie fehlt (auch nach einem Stationswechsel);
+ * die laufende Datei jedes Mal (der DWD korrigiert jüngste Werte nachträglich). Fehlt nur die Historie, werden die
+ * aktuellen Werte trotzdem gespeichert. Rückgabe: Bericht als Text.
  */
 function updateWeather_(ss, settings) {
   const station = dwdStation_(settings.DWD_Station);
   const from = settings.Wetter_ab || '2020-01-01';
-  const known = readWeather_(ss).map;
-  const merged = {};
-  Object.keys(known).forEach(d => (merged[d] = known[d]));
+  const merged = readWeather_(ss, station).map;
   const notes = [];
 
-  const firstKnown = Object.keys(known).sort()[0];
+  const firstKnown = Object.keys(merged).sort()[0];
+  let histError = null;
   if (!firstKnown || firstKnown > from) {
-    const hist = fetchDwdHistorical_(station, from);
-    hist.forEach(r => (merged[r.date] = r.tm));
-    notes.push('Historie: ' + hist.length + ' Tage');
+    try {
+      const hist = fetchDwdHistorical_(station, from);
+      hist.forEach(r => (merged[r.date] = r.tm));
+      notes.push('Historie: ' + hist.length + ' Tage');
+    } catch (e) {
+      histError = e;
+    }
   }
   const recent = fetchDwdRecent_(station, from);
   let changed = 0;
@@ -108,6 +112,7 @@ function updateWeather_(ss, settings) {
   });
   notes.push('aktuell: ' + recent.length + ' Tage, ' + changed + ' neu/geändert');
   writeWeather_(ss, merged, station);
+  if (histError) throw histError;
   const last = Object.keys(merged).sort().pop();
   notes.push('letzter Tag: ' + (last ? deDate_(last) : '–'));
   return 'DWD ' + station + ' – ' + notes.join(', ');

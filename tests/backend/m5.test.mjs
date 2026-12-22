@@ -40,7 +40,6 @@ test('Anfang der Saison (wenige Zeiträume mit Heizbedarf): Faktor auf das Jahre
   assert.ok(l.factor > 0.4 && l.factor < 0.7, `Faktor ${l.factor}`);
   assert.equal(l.from, '2026-08-01', 'ganze Heizsaison seit 01.08.');
   assert.equal(l.to, '2026-11-03');
-  assert.ok(l.actualKWh < l.expectedKWh);
   // Ohne Änderung ≈ 1
   const same = scenario({ k: 1 }).o.insights.level;
   assert.ok(Math.abs(same.factor - 1) < 0.08, `ohne Änderung ${same.factor}`);

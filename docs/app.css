@@ -14,7 +14,6 @@
   --data: #ece6df;        /* neutrale Zahlen/Text-Hervorhebung */
   --gas: #e0974a;         /* Gas & Kosten: Linien, Balken, Punkte */
   --gas-text: #f0b46e;    /* 9,3:1 */
-  --gas-deep: #3d2814;
   --cold: #5d8fe6;        /* Kälte/Temperatur */
   --cold-text: #8fb3f2;   /* 8,0:1 */
   --context: #77736e;
@@ -26,7 +25,6 @@
   --good-deep: #13301f;
   --wine: var(--bad);       /* Altnamen */
   --wine-text: var(--bad-text);
-  --wine-deep: var(--bad-deep);
   --green: var(--good);
   --green-text: var(--good-text);
   --green-deep: var(--good-deep);
@@ -99,6 +97,7 @@ button.link { background: none; color: var(--wine-text); min-height: 0; padding:
 
 .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .row h2 { margin: 0; }
+.row + .list { margin-top: 12px; }
 
 .msg { margin: 0; min-height: 1.45em; font-size: 0.95rem; }
 .msg.error, .error { color: var(--wine-text); }
@@ -165,7 +164,6 @@ dialog p { margin: 0 0 16px; }
 .period .facts { margin: 12px 0 8px; font-size: 0.92rem; }
 .balance { font-size: 1.4rem; font-weight: 700; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
 .balance-now { font-weight: 600; margin: 8px 0 2px; font-variant-numeric: tabular-nums; }
-.band { margin: 0 0 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .reco { margin: 10px 0 4px; padding: 12px 14px; border-radius: var(--radius-s); background: var(--surface-2); font-weight: 600; }
 .reco::before { content: "↗ "; color: var(--gas-text); }
 
@@ -223,7 +221,6 @@ dialog p { margin: 0 0 16px; }
 .swatch.sw-rec { border-top: 1.5px dashed var(--faint); }
 
 /* ---------- M4: Live-Zähler ---------- */
-.meter-label { margin: 0; color: var(--muted); font-size: 0.82rem; }
 /* Zählwerk passt sich der Breite an (iPhone 11 Pro: 375 px, SE: 320 px) */
 .odo { display: flex; gap: 4px; margin: 10px 0 6px; max-width: 100%; }
 .odo span { flex: 1 1 0; min-width: 0; max-width: 31px; height: 46px; border-radius: 9px; background: var(--surface-2); display: flex; align-items: center; justify-content: center; font-size: clamp(1.15rem, 6.5vw, 1.65rem); font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: inset 0 -10px 14px rgb(0 0 0 / 0.25); }
@@ -234,7 +231,6 @@ dialog p { margin: 0 0 16px; }
 .tile b { display: block; font-size: clamp(1rem, 5vw, 1.25rem); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tile small { color: var(--muted); font-size: 0.75rem; }
 .tile.gas b { color: var(--gas-text); }
-.tile.cold b { color: var(--cold-text); }
 .tile.good b { color: var(--good-text); }
 
 /* ---------- M4: Analyse-Karten ---------- */
@@ -246,7 +242,6 @@ dialog p { margin: 0 0 16px; }
 .chart text { font-family: inherit; }
 .chart .axis { fill: var(--faint); font-size: 10px; }
 .chart .lbl { fill: var(--text); font-size: 11px; font-weight: 600; }
-.chart .lbl-gas { fill: var(--gas-text); font-size: 11px; font-weight: 700; }
 .chart .lbl-cold { fill: var(--cold-text); font-size: 10.5px; }
 .chart .lbl-m { fill: var(--muted); font-size: 10.5px; }
 .chart .grid { stroke: rgb(255 255 255 / 0.06); }

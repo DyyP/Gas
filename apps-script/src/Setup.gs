@@ -95,6 +95,9 @@ function ensureSchema_(ss) {
     settings.appendRow([def.key, value, def.text]);
     report.push('Einstellung „' + def.key + '“ ergänzt');
   }
+  // Zählernummer als Text, sonst macht das Sheet aus 0012345 die Zahl 12345
+  const keys = settings.getRange(1, 1, settings.getLastRow(), 1).getValues().map(r => norm_(r[0]));
+  settings.getRange(keys.indexOf('Zähler_aktuell') + 1, 2).setNumberFormat('@');
   return report;
 }
 

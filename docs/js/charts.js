@@ -171,6 +171,7 @@ export function periodChart(p) {
   const paidEnd = steps.length ? steps[steps.length - 1].sum : 0;
   const gapY = (y(paidEnd) + y(endCost)) / 2;
   const recEnd = recSteps && recSteps.length ? recSteps[recSteps.length - 1].sum : null;
+  const recY = recEnd === null ? null : due ? Math.min(y(recEnd), gapY - 14) : Math.max(y(recEnd), gapY + 14); // Abstand zur Lücken-Zahl
 
   // Raster: dezente Linien, auch hinter der großen Zahl (nahtlos); €-Werte in der Randspalte
   const tick = niceStep(yMax / 3);
@@ -178,7 +179,7 @@ export function periodChart(p) {
     const gy = y(v);
     if (gy < 12) break;
     root.append(svg('line', { x1: 0, x2: W, y1: gy, y2: gy, class: 'grid' }));
-    const clash = Math.abs(gy - 4 - gapY) < 16 || (recEnd !== null && Math.abs(gy - 4 - (y(recEnd) - 6)) < 14);
+    const clash = Math.abs(gy - 4 - gapY) < 16 || (recY !== null && Math.abs(gy - 4 - recY) < 14);
     if (v <= yMax && !clash) root.append(svg('text', { x: W - 4, y: gy - 4, class: 'axis', 'text-anchor': 'end' }, `${formatNumber(v, 0)} €`));
   }
   // Monatsbuchstaben
@@ -229,9 +230,7 @@ export function periodChart(p) {
     root.append(svg('circle', { cx: ex, cy: y(endCost), r: 4, class: 'dot' }));
     root.append(svg('text', { x: ex + 7, y: gapY + 4, class: `gap-label ${due ? 'bad' : 'good'}` }, `${due ? '+' : '−'}${euro(endCost - paidEnd)}`));
   }
-  if (recEnd !== null && Math.abs(y(recEnd) - 6 - gapY) >= 14) {
-    root.append(svg('text', { x: ex + 7, y: y(recEnd) + 4, class: 'axis' }, `mit ${euro(rec.balanced)}`));
-  }
+  if (recY !== null) root.append(svg('text', { x: ex + 7, y: recY + 4, class: 'axis' }, `mit ${euro(rec.balanced)}`));
 
   // Tooltip (antippen / überfahren)
   const tip = html('div', 'pchart-tip');

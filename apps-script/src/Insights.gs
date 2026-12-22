@@ -39,14 +39,11 @@ function insights_(r, input, nowT) {
       n: season.nSeason,
       from: season.from,
       to: season.to,
-      expectedKWh: round_(season.expectedM3 * factor, 0),
-      actualKWh: round_(season.actualM3 * factor, 0),
     };
   }
 
   // Live-Zähler: erwarteter Verbrauch seit der letzten Ablesung bis jetzt
-  let last = null;
-  for (const x of input.readings) if (!last || x.t > last.t) last = x;
+  const last = lastReading_(input.readings, currentMeter_(s, input.readings));
   const todayTm = r.temps[today] ? r.temps[today].tm : null;
   if (last && nowT > last.t && todayTm !== null) {
     const days = pairDays_({ a: last, b: { t: nowT } }, r.temps);
@@ -90,14 +87,18 @@ function insights_(r, input, nowT) {
   let done = 0;
   let remainingKWh = 0;
   const cum = {}; // normale Heizgradtage bis zum Monatsersten (für die Skala Okt/Jan/Apr)
-  const monthNormal = {}; // normaler Verbrauch je Monat des Heizjahres (auch die noch kommenden)
+  const monthNormal = {}; // normaler Verbrauch je Monat des Heizjahres, Jahresmodell wie months[].kWhNormal
   for (const iso of isoRange_(start, end)) {
     if (iso.slice(8) === '01') cum[iso.slice(0, 7)] = total;
     const h = normals[iso.slice(5)] || 0;
-    monthNormal[iso.slice(0, 7)] = (monthNormal[iso.slice(0, 7)] || 0) + (m.b + m.a * h) * factor;
+    monthNormal[iso.slice(0, 7)] = (monthNormal[iso.slice(0, 7)] || 0) + (r.model.b + r.model.a * (r.normals[iso.slice(5)] || 0)) * factor;
     total += h;
     if (iso <= today) done += h;
     else remainingKWh += (m.b + m.a * h) * factor;
+  }
+  // Seit der letzten Ablesung: noch nicht gemessen, aber mit echtem Wetter schon absehbar
+  for (const d of r.days) {
+    if (d.date >= start && last && d.date >= last.date && d.tm !== null) remainingKWh += (1 - d.covered) * (m.b + m.a * Math.max(0, m.theta - d.tm)) * factor;
   }
   const doneKWh = r.days.filter(d => d.date >= start && d.date <= today).reduce((sum, d) => sum + (d.kWh || 0), 0);
   out.season = {

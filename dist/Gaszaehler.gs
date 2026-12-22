@@ -12,7 +12,7 @@
  */
 
 const API_VERSION = 1;
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const TZ = 'Europe/Berlin';
 const MIN_DATE = '2000-01-01';
 const DEFAULT_MINUTES = 12 * 60; // Ablesung ohne Uhrzeit gilt als 12:00
@@ -238,7 +238,7 @@ function schema_() {
       columns: [
         { name: 'Datum', key: 'date', type: 'date', required: true, format: 'yyyy-mm-dd' },
         { name: 'Tm_C', key: 'tm', type: 'number', required: true, min: -50, max: 50, format: '0.0' },
-        { name: 'Quelle', format: TEXT },
+        { name: 'Quelle', key: 'source', type: 'text', format: TEXT },
         { name: 'Abgerufen_am', format: STAMP },
       ],
     },
@@ -288,20 +288,20 @@ function schema_() {
   ];
 }
 
-/** Einstellungen mit Typ und Vorgabe. Fehlende ergänzt setup(); vorhandene Werte bleiben. */
+/** Einstellungen mit Typ, Vorgabe und bei Zahlen erlaubtem Bereich. Fehlende ergänzt setup(); vorhandene Werte bleiben. */
 function settingDefs_() {
   return [
     { key: 'Mindestdatum', type: 'date', value: '', text: 'Frühestes erlaubtes Ablesedatum (z. B. Einzug), leer = keine Grenze' },
     { key: 'Zähler_aktuell', type: 'text', value: '', text: 'Zählernummer für neue Ablesungen aus der App (leer = ein Zähler)' },
-    { key: 'Plausi_max_m3_pro_Tag', type: 'number', value: 20, text: 'Ab diesem Verbrauch pro Tag fragt die App nach' },
-    { key: 'Platzhalter_Zustandszahl', type: 'number', value: 0.96, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
-    { key: 'Platzhalter_Brennwert_kWh_m3', type: 'number', value: 11.3, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
+    { key: 'Plausi_max_m3_pro_Tag', type: 'number', min: 0, max: 1000, value: 20, text: 'Ab diesem Verbrauch pro Tag fragt die App nach' },
+    { key: 'Platzhalter_Zustandszahl', type: 'number', min: 0.8, max: 1.1, value: 0.96, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
+    { key: 'Platzhalter_Brennwert_kWh_m3', type: 'number', min: 8, max: 13, value: 11.3, text: 'Gilt, solange der Tab „Umrechnung“ leer ist' },
     { key: 'DWD_Station', type: 'text', value: '05906', text: 'DWD-Stationsnummer (05906 = Mannheim)' },
     { key: 'Wetter_ab', type: 'date', value: '2020-01-01', text: 'Wetterdaten und Normalwerte ab diesem Datum' },
-    { key: 'Heizgrenze_C', type: 'number', value: 15, text: 'Tagesmittel, ab dem nicht mehr geheizt wird – gilt, wenn Heizgrenze_aus_Daten = nein oder zu wenig Daten' },
+    { key: 'Heizgrenze_C', type: 'number', min: 5, max: 25, value: 15, text: 'Tagesmittel, ab dem nicht mehr geheizt wird – gilt, wenn Heizgrenze_aus_Daten = nein oder zu wenig Daten' },
     { key: 'Heizgrenze_aus_Daten', type: 'text', value: 'ja', text: '„ja“: Heizgrenze 10–18 °C aus deinen Ablesungen schätzen (ab 6 Zeiträumen) · „nein“: Heizgrenze_C verwenden' },
-    { key: 'Unsicherheit_Umrechnung_Prozent', type: 'number', value: 3, text: 'Unsicherheit von Brennwert × Zustandszahl in der Prognose, solange nicht aus der Rechnung' },
-    { key: 'Raumtemperatur_C', type: 'number', value: 20, text: 'Für die Gradtagzahl G20/15 (VDI 3807)' },
+    { key: 'Unsicherheit_Umrechnung_Prozent', type: 'number', min: 0, max: 20, value: 3, text: 'Unsicherheit von Brennwert × Zustandszahl in der Prognose, solange nicht aus der Rechnung' },
+    { key: 'Raumtemperatur_C', type: 'number', min: 10, max: 30, value: 20, text: 'Für die Gradtagzahl G20/15 (VDI 3807)' },
     { key: 'Grundpreis_Verteilung', type: 'text', value: 'Jahr', text: '„Jahr“: Monatspreis × 12 / 365 je Tag · „Kalendermonat“: Monatspreis / Tage des Monats' },
   ];
 }
@@ -388,7 +388,8 @@ function checkNewReading_(r, readings, ctx) {
     throw apiError_('VALIDATION', 'Stand ist kleiner als am ' + when_(before) + ' (' + deNum_(before.value, 3) + ' m³)');
   }
   if (after && r.value > after.value) {
-    throw apiError_('VALIDATION', 'Stand ist größer als am ' + when_(after) + ' (' + deNum_(after.value, 3) + ' m³)');
+    const noon = after.date === r.date && after.minutes === null ? ' – dieser Eintrag hat keine Uhrzeit und gilt für 12:00; bitte im Sheet ergänzen' : '';
+    throw apiError_('VALIDATION', 'Stand ist größer als am ' + when_(after) + ' (' + deNum_(after.value, 3) + ' m³)' + noon);
   }
 
   if (!r.confirmed && ctx.maxPerDay > 0) {
@@ -441,7 +442,29 @@ function cleanReadings_(readings) {
     }
     out.push(r);
   }
-  return { readings: out, hints: hints };
+  return { readings: dropOutliers_(out, hints), hints: hints };
+}
+
+/**
+ * Entfernt einzelne Stände, die nicht zu ihren Nachbarn passen (Zahlendreher im Sheet) – sonst entstünde aus
+ * 2300 → 2130 → 2315 ein Scheinverbrauch von 185 statt 15 m³. Fällt der Stand und bleibt unten, ist das kein
+ * Ausreißer, sondern ein neu gestarteter Zähler: Den trennt readingPairs_.
+ */
+function dropOutliers_(readings, hints) {
+  const out = [];
+  const drop = r =>
+    hints.push({ level: 'warn', text: 'Ablesungen Zeile ' + r.row + ': Stand ' + deNum_(r.value, 3) + ' am ' + deDate_(r.date) + ' passt nicht zu den Ständen davor und danach – wird ignoriert. Bitte prüfen.' });
+  readings.forEach((r, i) => {
+    const prev = out[out.length - 1];
+    const next = readings[i + 1];
+    if (prev && next && prev.meter === r.meter && next.meter === r.meter && r.value < prev.value) {
+      const before = out[out.length - 2];
+      if (next.value >= prev.value) return drop(r); // r war zu niedrig
+      if (before && before.meter === r.meter && r.value >= before.value) drop(out.pop()); // prev war zu hoch
+    }
+    out.push(r);
+  });
+  return out;
 }
 
 /**
@@ -495,6 +518,16 @@ function readingPairs_(readings) {
   return { pairs: pairs, hints: hints };
 }
 
+/** Zähler, zu dem neue Ablesungen gehören: laut Einstellung, sonst der zuletzt abgelesene. */
+function currentMeter_(settings, readings) {
+  return norm_(settings.Zähler_aktuell) || (lastReading_(readings) || { meter: '' }).meter;
+}
+
+/** Neueste Ablesung (des Zählers, falls angegeben) oder null. */
+function lastReading_(readings, meter) {
+  return readings.reduce((last, r) => ((meter === undefined || r.meter === meter) && (!last || r.t > last.t) ? r : last), null);
+}
+
 /** Letzte Zeile mit from ≤ iso (Liste nach from sortiert) oder null. */
 function validAt_(rows, iso) {
   let hit = null;
@@ -508,13 +541,12 @@ function factorAt_(conversions, iso, placeholder) {
   return c ? { factor: c.z * c.hs, source: c.status || 'Tabelle' } : { factor: placeholder.z * placeholder.hs, source: 'Platzhalter' };
 }
 
-/** Zeiträume zwischen Ablesungen für die Anzeige (neueste zuerst); mit temps auch die mittlere Temperatur. */
-function buildIntervals_(pairs, conversions, placeholder, temps) {
+/** Zeiträume zwischen Ablesungen für die Anzeige (neueste zuerst). */
+function buildIntervals_(pairs, conversions, placeholder) {
   return pairs
     .map(p => {
       const days = p.b.t - p.a.t;
       const conv = factorAt_(conversions, p.b.date, placeholder);
-      const td = temps ? pairDays_(p, temps) : null;
       return {
         from: p.a.date,
         to: p.b.date,
@@ -528,7 +560,6 @@ function buildIntervals_(pairs, conversions, placeholder, temps) {
         kWhPerDay: round_((p.dv * conv.factor) / days, 2),
         conversion: conv.source,
         excluded: p.b.exclude === true,
-        tmean: td ? round_(td.reduce((s, x) => s + x.f * x.tm, 0) / days, 2) : null,
       };
     })
     .reverse();
@@ -733,8 +764,6 @@ function seasonModel_(pairs, temps, m, today, settings, normalYearHgt) {
     from: isoFromDayNumber_(from),
     to: to,
     nSeason: rows.length,
-    expectedM3: sumW,
-    actualM3: sumY,
   });
 }
 
@@ -855,7 +884,7 @@ function distributeReadings_(pairs, temps, heizgrenze, weights) {
 
 /** Grundpreis pro Tag aus Monatspreis: „Jahr“ = × 12 / 365, „Kalendermonat“ = / Tage des Monats. */
 function basePerDay_(gpMonth, iso, method) {
-  if (method === 'Kalendermonat') return gpMonth / daysInMonth_(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)));
+  if (String(method).toLowerCase() === 'kalendermonat') return gpMonth / daysInMonth_(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)));
   return (gpMonth * 12) / 365;
 }
 
@@ -907,7 +936,7 @@ function dailyNormals_(weather, fromYear, toYear, heizgrenze) {
 /**
  * Gesamtrechnung. in: { readings (bereinigt, sortiert), pairs (readingPairs_), weather {iso: tm}, conversions, placeholder,
  * tariffs [{from, ap, gp}], payments [{from, amount, day}], periods [{name, start, end}], settings, today }
- * Rückgabe { days, months, periods, model, season, rating, temps, hints, weatherLast }.
+ * Rückgabe { days, months, periods, model, normals (HGT je MM-TT bei model.theta), season, rating, temps, hints, weatherLast }.
  */
 function computeAll_(input) {
   const s = input.settings;
@@ -985,7 +1014,7 @@ function computeAll_(input) {
       // ±3 % solange Platzhalter/Schätzung, sonst ±0,5 % (der Brennwert schwankt von Monat zu Monat)
       const last = input.conversions[input.conversions.length - 1];
       const estimated = days.some(d => d.date >= p.start && d.date <= p.end && d.factorSource !== 'Rechnung') || (p.end > to && !(last && last.status === 'Rechnung'));
-      const u = estimated ? (s.Unsicherheit_Umrechnung_Prozent || 3) / 100 : 0.005;
+      const u = estimated ? s.Unsicherheit_Umrechnung_Prozent / 100 : 0.005;
       sum.forecast = forecastPeriod_(p, Object.assign({ u: u }, fctx));
       // „Wenn du so weiterheizt wie diese Saison“: gleiches Wetter, Modell aus den Ablesungen der Saison
       if (sum.status === 'läuft' && season) {
@@ -997,9 +1026,13 @@ function computeAll_(input) {
     return sum;
   });
   if (!model && input.pairs.length) hints.push({ level: 'info', text: modelRating_(null).text });
-  return { days: days, months: aggregateMonths_(days), periods: periods, model: model, season: season, rating: modelRating_(model), temps: temps, hints: hints, weatherLast: weatherLast };
+  return { days: days, months: aggregateMonths_(days), periods: periods, model: model, normals: normals, season: season, rating: modelRating_(model), temps: temps, hints: hints, weatherLast: weatherLast };
 }
 
+/**
+ * Monatswerte. HGT und Normalwerte zählen wie der Verbrauch nur die abgelesenen Tagesanteile – sonst sähe jeder Monat
+ * mit fehlenden Ablesungen sparsam aus.
+ */
 function aggregateMonths_(days) {
   const map = {};
   const order = [];
@@ -1011,13 +1044,13 @@ function aggregateMonths_(days) {
     }
     const m = map[k];
     m.days++;
-    m.hgt += d.hgt || 0;
+    m.hgt += d.covered * (d.hgt || 0);
     if (d.hgtNormal === null) m.normalOk = false;
-    else m.hgtNormal += d.hgtNormal;
+    else m.hgtNormal += d.covered * d.hgtNormal;
     m.m3 += d.m3 || 0;
     m.kWh += d.kWh || 0;
     if (d.kWhNormal === null || d.kWhNormal === undefined) m.kWhNormalOk = false;
-    else m.kWhNormal += d.kWhNormal;
+    else m.kWhNormal += d.covered * d.kWhNormal;
     m.covered += d.covered;
     if (d.costBase === null || (d.covered > 0 && d.costWork === null)) m.costOk = false;
     m.cost += (d.costWork || 0) + (d.costBase || 0);
@@ -1070,7 +1103,7 @@ function summarizePeriod_(p, days, paymentRows, today, hints) {
   const complete = elapsedDays > 0 && uncovered < 0.01;
   if (tariffMissing) hints.push({ level: 'warn', text: 'Periode „' + p.name + '“: Für manche Tage fehlt ein Tarif (Tab „Tarife“).' });
   if (ended && !complete) {
-    hints.push({ level: 'warn', text: 'Periode „' + p.name + '“: ' + round_(uncovered, 1) + ' Tag(e) ohne Ablesung – Verbrauch dort fehlt in der Summe.' });
+    hints.push({ level: 'warn', text: 'Periode „' + p.name + '“: ' + round_(uncovered, 1) + ' Tag(e) ohne Ablesung.' });
   }
   if (!all.length && p.start <= today) hints.push({ level: 'info', text: 'Periode „' + p.name + '“: keine Abschläge eingetragen (Tab „Abschläge“).' });
   const cost = costWork + costBase;
@@ -1080,6 +1113,7 @@ function summarizePeriod_(p, days, paymentRows, today, hints) {
     end: p.end,
     status: ended ? 'beendet' : p.start > today ? 'zukünftig' : 'läuft',
     complete: complete,
+    tariffMissing: tariffMissing,
     totalDays: totalDays,
     elapsedDays: elapsedDays,
     measuredUntil: measuredUntil,
@@ -1272,7 +1306,7 @@ function forecastPeriod_(p, ctx) {
     let s2 = m ? m.s2 : 0;
     if (m && opts.model) {
       s2 = (m.s2 * m.dof) / (2 * gamma_(rnd, m.dof / 2)); // σ² aus skalierter inverser χ²-Verteilung
-      const k = s2 / m.s2;
+      const k = m.s2 > 0 ? s2 / m.s2 : 1;
       const z1 = normal_(rnd);
       const z2 = normal_(rnd);
       const l11 = Math.sqrt(Math.max(0, m.cov.aa * k));
@@ -1327,9 +1361,6 @@ function forecastPeriod_(p, ctx) {
     balance: band_(full.map(r => r.balance)),
     paymentsTotal: round_(paymentsTotal, 2),
     paymentsCount: all.length,
-    measuredShare: kWh.p50 > 0 ? round_(Math.min(1, acc.kWhM / kWh.p50), 3) : 1,
-    unknownDays: round_(acc.M1, 1),
-    climateYears: years.length,
     mainUncertainty: sources[0].width >= 1 ? sources[0].name : null,
     measuredUntil: measuredUntil,
     actual: actual,
@@ -1388,14 +1419,11 @@ function insights_(r, input, nowT) {
       n: season.nSeason,
       from: season.from,
       to: season.to,
-      expectedKWh: round_(season.expectedM3 * factor, 0),
-      actualKWh: round_(season.actualM3 * factor, 0),
     };
   }
 
   // Live-Zähler: erwarteter Verbrauch seit der letzten Ablesung bis jetzt
-  let last = null;
-  for (const x of input.readings) if (!last || x.t > last.t) last = x;
+  const last = lastReading_(input.readings, currentMeter_(s, input.readings));
   const todayTm = r.temps[today] ? r.temps[today].tm : null;
   if (last && nowT > last.t && todayTm !== null) {
     const days = pairDays_({ a: last, b: { t: nowT } }, r.temps);
@@ -1439,14 +1467,18 @@ function insights_(r, input, nowT) {
   let done = 0;
   let remainingKWh = 0;
   const cum = {}; // normale Heizgradtage bis zum Monatsersten (für die Skala Okt/Jan/Apr)
-  const monthNormal = {}; // normaler Verbrauch je Monat des Heizjahres (auch die noch kommenden)
+  const monthNormal = {}; // normaler Verbrauch je Monat des Heizjahres, Jahresmodell wie months[].kWhNormal
   for (const iso of isoRange_(start, end)) {
     if (iso.slice(8) === '01') cum[iso.slice(0, 7)] = total;
     const h = normals[iso.slice(5)] || 0;
-    monthNormal[iso.slice(0, 7)] = (monthNormal[iso.slice(0, 7)] || 0) + (m.b + m.a * h) * factor;
+    monthNormal[iso.slice(0, 7)] = (monthNormal[iso.slice(0, 7)] || 0) + (r.model.b + r.model.a * (r.normals[iso.slice(5)] || 0)) * factor;
     total += h;
     if (iso <= today) done += h;
     else remainingKWh += (m.b + m.a * h) * factor;
+  }
+  // Seit der letzten Ablesung: noch nicht gemessen, aber mit echtem Wetter schon absehbar
+  for (const d of r.days) {
+    if (d.date >= start && last && d.date >= last.date && d.tm !== null) remainingKWh += (1 - d.covered) * (m.b + m.a * Math.max(0, m.theta - d.tm)) * factor;
   }
   const doneKWh = r.days.filter(d => d.date >= start && d.date <= today).reduce((sum, d) => sum + (d.kWh || 0), 0);
   out.season = {
@@ -1525,9 +1557,9 @@ function readRows_(ss, tabName) {
     for (const c of cols) {
       const i = table.cols[c.name];
       const v = i === undefined ? null : parseCell_(c.type, r.v[i], norm_(r.d[i]));
-      const bad = typeof v === 'number' && (isNaN(v) || (c.min !== undefined && v < c.min) || (c.max !== undefined && v > c.max));
+      const bad = isBad_(c, v);
       if (bad || (v === null && c.required)) {
-        const why = v === null ? 'fehlt' : 'ungültig' + (c.min !== undefined ? ' (erlaubt ' + deRange_(c) + ')' : '');
+        const why = v === null ? 'fehlt' : 'ungültig' + allowed_(c);
         if (c.required) {
           skip = c.name + ' ' + why;
           break;
@@ -1544,8 +1576,13 @@ function readRows_(ss, tabName) {
   return { rows: rows, hints: hints };
 }
 
-function deRange_(c) {
-  return String(c.min).replace('.', ',') + '–' + String(c.max).replace('.', ',');
+/** Keine Zahl oder außerhalb des erlaubten Bereichs? (def: Spalte oder Einstellung mit min/max) */
+function isBad_(def, v) {
+  return typeof v === 'number' && (isNaN(v) || v < def.min || v > def.max); // Vergleich mit undefined ist immer falsch
+}
+
+function allowed_(def) {
+  return def.min === undefined ? '' : ' (erlaubt ' + String(def.min).replace('.', ',') + '–' + String(def.max).replace('.', ',') + ')';
 }
 
 const byFrom_ = (a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0);
@@ -1566,8 +1603,9 @@ function readSettings_(ss) {
   for (const def of settingDefs_()) {
     const cell = cells[def.key];
     const v = cell ? parseCell_(def.type, cell.raw, cell.text) : null;
-    if (typeof v === 'number' && isNaN(v)) hints.push({ level: 'warn', text: 'Einstellung „' + def.key + '“ ist ungültig – Vorgabe gilt.' });
-    values[def.key] = v === null || (typeof v === 'number' && isNaN(v)) ? def.value : v;
+    const bad = isBad_(def, v);
+    if (bad) hints.push({ level: 'warn', text: 'Einstellung „' + def.key + '“ ist ungültig' + allowed_(def) + ' – Vorgabe gilt.' });
+    values[def.key] = v === null || bad ? def.value : v;
   }
   return { values: values, hints: hints };
 }
@@ -1613,10 +1651,12 @@ function readPeriods_(ss) {
   return { periods: periods, hints: res.hints };
 }
 
-/** Wetter als { map: {iso: tm}, last }. */
-function readWeather_(ss) {
+/** Wetter als { map: {iso: tm}, last } – mit station nur Werte dieser Station. */
+function readWeather_(ss, station) {
   const map = {};
-  readRows_(ss, 'Wetter').rows.forEach(r => (map[r.date] = r.tm));
+  readRows_(ss, 'Wetter').rows.forEach(r => {
+    if (!station || r.source === 'DWD ' + station) map[r.date] = r.tm;
+  });
   return { map: map, last: Object.keys(map).sort().pop() || null };
 }
 
@@ -1628,16 +1668,21 @@ function writeWeather_(ss, map, station) {
   writeTable_(ss, 'Wetter', rows);
 }
 
-/** Ersetzt alle Datenzeilen eines System-Tabs (Kopfzeile bleibt). */
+/** Neue Tabs haben 1000 Zeilen; darüber hinaus lässt sich erst schreiben, wenn Zeilen angefügt sind. */
+function ensureRows_(sheet, need) {
+  const max = sheet.getMaxRows();
+  if (max < need) sheet.insertRowsAfter(max, need - max);
+}
+
+/** Ersetzt alle Datenzeilen eines System-Tabs (Kopfzeile bleibt). Erst schreiben, dann den Überhang leeren: nie ein leerer Tab. */
 function writeTable_(ss, tabName, rows) {
   const sheet = sheet_(ss, tabName);
   const width = sheet.getLastColumn();
   const old = sheet.getLastRow();
-  if (old > 1) sheet.getRange(2, 1, old - 1, width).clearContent();
-  if (!rows.length) return;
-  const need = rows.length + 1;
-  if (sheet.getMaxRows() < need) sheet.insertRowsAfter(sheet.getMaxRows(), need - sheet.getMaxRows());
-  sheet.getRange(2, 1, rows.length, width).setValues(rows.map(r => r.concat(new Array(Math.max(0, width - r.length)).fill('')).slice(0, width)));
+  const end = rows.length + 1;
+  ensureRows_(sheet, end);
+  if (rows.length) sheet.getRange(2, 1, rows.length, width).setValues(rows.map(r => r.concat(new Array(Math.max(0, width - r.length)).fill('')).slice(0, width)));
+  if (old > end) sheet.getRange(end + 1, 1, old - end, width).clearContent();
 }
 
 /**
@@ -1658,6 +1703,7 @@ function appendReading_(ss, r, existing) {
   put('Erfasst_am', now_());
   const sheet = table.sheet;
   const newRow = sheet.getLastRow() + 1;
+  ensureRows_(sheet, newRow);
   sheet.getRange(newRow, 1, 1, row.length).setValues([row]);
   const latest = existing.reduce((m, x) => Math.max(m, x.t), -Infinity);
   if (r.t >= latest) return newRow;
@@ -1714,7 +1760,7 @@ function parseDwdKl_(text, fromIso) {
     const f = line.split(';');
     const d = (f[iDate] || '').trim();
     if (d.length !== 8 || d < from) continue;
-    const tm = Number((f[iTmk] || '').trim());
+    const tm = parseFloat(f[iTmk]); // leer → NaN, nicht 0 °C
     if (!isFinite(tm) || tm <= -999) continue;
     out.push({ date: d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8), tm: tm });
   }
@@ -1768,22 +1814,26 @@ function fetchDwdHistorical_(station, fromIso) {
 }
 
 /**
- * Ergänzt/aktualisiert den Tab „Wetter“. Historie wird nur geholt, wenn sie fehlt; die laufende Datei
- * jedes Mal (der DWD korrigiert jüngste Werte nachträglich). Rückgabe: Bericht als Text.
+ * Ergänzt/aktualisiert den Tab „Wetter“. Historie wird nur geholt, wenn sie fehlt (auch nach einem Stationswechsel);
+ * die laufende Datei jedes Mal (der DWD korrigiert jüngste Werte nachträglich). Fehlt nur die Historie, werden die
+ * aktuellen Werte trotzdem gespeichert. Rückgabe: Bericht als Text.
  */
 function updateWeather_(ss, settings) {
   const station = dwdStation_(settings.DWD_Station);
   const from = settings.Wetter_ab || '2020-01-01';
-  const known = readWeather_(ss).map;
-  const merged = {};
-  Object.keys(known).forEach(d => (merged[d] = known[d]));
+  const merged = readWeather_(ss, station).map;
   const notes = [];
 
-  const firstKnown = Object.keys(known).sort()[0];
+  const firstKnown = Object.keys(merged).sort()[0];
+  let histError = null;
   if (!firstKnown || firstKnown > from) {
-    const hist = fetchDwdHistorical_(station, from);
-    hist.forEach(r => (merged[r.date] = r.tm));
-    notes.push('Historie: ' + hist.length + ' Tage');
+    try {
+      const hist = fetchDwdHistorical_(station, from);
+      hist.forEach(r => (merged[r.date] = r.tm));
+      notes.push('Historie: ' + hist.length + ' Tage');
+    } catch (e) {
+      histError = e;
+    }
   }
   const recent = fetchDwdRecent_(station, from);
   let changed = 0;
@@ -1793,6 +1843,7 @@ function updateWeather_(ss, settings) {
   });
   notes.push('aktuell: ' + recent.length + ' Tage, ' + changed + ' neu/geändert');
   writeWeather_(ss, merged, station);
+  if (histError) throw histError;
   const last = Object.keys(merged).sort().pop();
   notes.push('letzter Tag: ' + (last ? deDate_(last) : '–'));
   return 'DWD ' + station + ' – ' + notes.join(', ');
@@ -1837,7 +1888,7 @@ function computeFromInputs_(inp) {
     today: today,
   };
   const result = computeAll_(input);
-  const intervals = buildIntervals_(pairs.pairs, inp.conversions.rows, placeholder, result.temps);
+  const intervals = buildIntervals_(pairs.pairs, inp.conversions.rows, placeholder);
   const now = now_();
   const nowT = dayNumber_(today) + (parseTime_(Utilities.formatDate(now, TZ, 'HH:mm')) || 0) / 1440;
   const insights = cleaned.readings.length ? insights_(result, input, nowT) : null;
@@ -1873,13 +1924,14 @@ function computeFromSheet_(ss) {
   return computeFromInputs_(readInputs_(ss));
 }
 
+const MAX_INTERVALS = 100; // so viele Zeiträume gehen an die App (die neuesten) – hält die Antwort auch nach Jahren klein
+
 /** Übersicht für die App; `c` = Ergebnis von computeFromInputs_ (sonst wird gelesen und gerechnet). */
 function buildOverview_(ss, c) {
   c = c || computeFromSheet_(ss);
   const s = c.s;
   const m = c.result.model;
-  let last = null;
-  for (const r of c.readings) if (!last || r.t > last.t) last = r;
+  const last = lastReading_(c.readings, currentMeter_(s, c.readings));
   const factorToday = factorAt_(c.conversions, c.today, c.placeholder).factor;
   return {
     generatedAt: now_().toISOString(),
@@ -1889,8 +1941,8 @@ function buildOverview_(ss, c) {
     settings: { minDate: s.Mindestdatum || MIN_DATE, maxPerDay: s.Plausi_max_m3_pro_Tag },
     last: last ? { date: last.date, time: last.minutes === null ? null : formatTime_(last.minutes), value: last.value } : null,
     readingsCount: c.readings.length,
-    intervals: c.intervals,
-    months: c.result.months.slice(-14),
+    intervals: c.intervals.slice(0, MAX_INTERVALS),
+    months: c.result.months,
     periods: c.result.periods,
     model: m
       ? {
@@ -1903,7 +1955,6 @@ function buildOverview_(ss, c) {
           excluded: m.excluded,
           coverage: round_(m.coverage, 3),
           cv: m.cv === null ? null : round_(m.cv, 3),
-          relSeA: round_(m.relSeA, 3),
         }
       : null,
     rating: c.result.rating,
@@ -1991,7 +2042,8 @@ function fail_(code, message, details) {
 
 /**
  * Speichert eine Ablesung unter Sperre (keine zwei Schreibvorgänge gleichzeitig). Jeder Tab wird nur einmal
- * gelesen: dieselben Eingaben dienen der Prüfung (inkl. Modell) und danach der neuen Übersicht.
+ * gelesen: dieselben Eingaben dienen der Prüfung und danach der neuen Übersicht. Die Prüfung braucht nur das
+ * Modell – ohne Perioden entfällt dabei die aufwendige Prognose.
  */
 function addReadingAction_(ss, input) {
   const lock = LockService.getScriptLock();
@@ -1999,8 +2051,8 @@ function addReadingAction_(ss, input) {
   try {
     const inp = readInputs_(ss);
     const s = inp.settings.values;
-    const r = normalizeReadingInput_(input, s.Zähler_aktuell);
-    const before = computeFromInputs_(inp);
+    const r = normalizeReadingInput_(input, currentMeter_(s, inp.readings.readings));
+    const before = computeFromInputs_(Object.assign({}, inp, { periods: { periods: [], hints: [] } }));
     const res = checkNewReading_(r, inp.readings.readings, {
       today: before.today,
       nowMinutes: before.nowMinutes,
@@ -2008,12 +2060,13 @@ function addReadingAction_(ss, input) {
       maxPerDay: s.Plausi_max_m3_pro_Tag,
       expect: modelExpectation_(before.result),
     });
-    if (res.status !== 'new') return { saved: res.status, overview: buildOverview_(ss, before) };
-    const row = appendReading_(ss, r, inp.readings.readings);
-    SpreadsheetApp.flush(); // laut Doku vor dem Freigeben der Sperre
-    if (row) inp.readings.readings.push(Object.assign({ row: row, exclude: false }, r));
-    else inp.readings = readReadings_(ss); // nachgetragen und sortiert → Zeilennummern neu lesen
-    return { saved: 'new', overview: buildOverview_(ss, computeFromInputs_(inp)) };
+    if (res.status === 'new') {
+      const row = appendReading_(ss, r, inp.readings.readings);
+      SpreadsheetApp.flush(); // laut Doku vor dem Freigeben der Sperre
+      if (row) inp.readings.readings.push(Object.assign({ row: row, exclude: false }, r));
+      else inp.readings = readReadings_(ss); // nachgetragen und sortiert → Zeilennummern neu lesen
+    }
+    return { saved: res.status, overview: buildOverview_(ss, computeFromInputs_(inp)) };
   } finally {
     lock.releaseLock();
   }
@@ -2213,6 +2266,9 @@ function ensureSchema_(ss) {
     settings.appendRow([def.key, value, def.text]);
     report.push('Einstellung „' + def.key + '“ ergänzt');
   }
+  // Zählernummer als Text, sonst macht das Sheet aus 0012345 die Zahl 12345
+  const keys = settings.getRange(1, 1, settings.getLastRow(), 1).getValues().map(r => norm_(r[0]));
+  settings.getRange(keys.indexOf('Zähler_aktuell') + 1, 2).setNumberFormat('@');
   return report;
 }
 

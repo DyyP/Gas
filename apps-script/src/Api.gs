@@ -74,7 +74,8 @@ function fail_(code, message, details) {
 
 /**
  * Speichert eine Ablesung unter Sperre (keine zwei Schreibvorgänge gleichzeitig). Jeder Tab wird nur einmal
- * gelesen: dieselben Eingaben dienen der Prüfung (inkl. Modell) und danach der neuen Übersicht.
+ * gelesen: dieselben Eingaben dienen der Prüfung und danach der neuen Übersicht. Die Prüfung braucht nur das
+ * Modell – ohne Perioden entfällt dabei die aufwendige Prognose.
  */
 function addReadingAction_(ss, input) {
   const lock = LockService.getScriptLock();
@@ -82,8 +83,8 @@ function addReadingAction_(ss, input) {
   try {
     const inp = readInputs_(ss);
     const s = inp.settings.values;
-    const r = normalizeReadingInput_(input, s.Zähler_aktuell);
-    const before = computeFromInputs_(inp);
+    const r = normalizeReadingInput_(input, currentMeter_(s, inp.readings.readings));
+    const before = computeFromInputs_(Object.assign({}, inp, { periods: { periods: [], hints: [] } }));
     const res = checkNewReading_(r, inp.readings.readings, {
       today: before.today,
       nowMinutes: before.nowMinutes,
@@ -91,12 +92,13 @@ function addReadingAction_(ss, input) {
       maxPerDay: s.Plausi_max_m3_pro_Tag,
       expect: modelExpectation_(before.result),
     });
-    if (res.status !== 'new') return { saved: res.status, overview: buildOverview_(ss, before) };
-    const row = appendReading_(ss, r, inp.readings.readings);
-    SpreadsheetApp.flush(); // laut Doku vor dem Freigeben der Sperre
-    if (row) inp.readings.readings.push(Object.assign({ row: row, exclude: false }, r));
-    else inp.readings = readReadings_(ss); // nachgetragen und sortiert → Zeilennummern neu lesen
-    return { saved: 'new', overview: buildOverview_(ss, computeFromInputs_(inp)) };
+    if (res.status === 'new') {
+      const row = appendReading_(ss, r, inp.readings.readings);
+      SpreadsheetApp.flush(); // laut Doku vor dem Freigeben der Sperre
+      if (row) inp.readings.readings.push(Object.assign({ row: row, exclude: false }, r));
+      else inp.readings = readReadings_(ss); // nachgetragen und sortiert → Zeilennummern neu lesen
+    }
+    return { saved: res.status, overview: buildOverview_(ss, computeFromInputs_(inp)) };
   } finally {
     lock.releaseLock();
   }

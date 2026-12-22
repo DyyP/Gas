@@ -28,15 +28,14 @@ function setupWith({ now = '2026-11-05T17:00:00Z', to = '2026-11-03' } = {}) {
   return { b, o, last: rows[rows.length - 1] };
 }
 
-test('Übersicht: Schema 6, Insights, Monate mit Normal-Erwartung, Zeiträume mit Temperatur', () => {
+test('Übersicht: Schema 7, Insights, Monate mit Normal-Erwartung', () => {
   const { o } = setupWith();
-  assert.equal(o.schema, 6);
+  assert.equal(o.schema, 7);
   assert.ok(o.insights);
   assert.ok(o.months.every(m => typeof m.kWhNormal === 'number'));
   // Wetter der Attrappe ist jedes Jahr gleich → Verbrauch ≈ Normal-Erwartung
   const jan = o.months.find(m => m.month === '2026-01');
   near(jan.kWh, jan.kWhNormal, 0.03 * jan.kWhNormal);
-  assert.ok(o.intervals.every(i => typeof i.tmean === 'number'));
 });
 
 test('Live-Zähler: Schätzung seit der letzten Ablesung bis jetzt, mit Unsicherheit und Kosten je Tag', () => {

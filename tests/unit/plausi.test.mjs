@@ -28,11 +28,12 @@ test('checkReading: ohne bekannten Stand nur Formprüfung', () => {
   assert.deepEqual(checkReading({ date: '2026-11-08', value: 5 }, ctx({ latest: null })), {});
 });
 
-test('latestKnown: berücksichtigt noch nicht gesendete Einträge, ignoriert abgelehnte', () => {
+test('latestKnown: berücksichtigt wartende Einträge, ignoriert Abgelehntes und offene Rückfragen', () => {
   const last = { date: '2026-10-31', time: null, value: 2309 };
   const q = [
     { date: '2026-11-05', time: '08:00', value: 2311, state: 'pending' },
     { date: '2026-11-07', time: '08:00', value: 9999, state: 'rejected' },
+    { date: '2026-11-07', time: '09:00', value: 9998, state: 'confirm' },
   ];
   assert.deepEqual(latestKnown(last, q), { date: '2026-11-05', time: '08:00', value: 2311 });
   assert.deepEqual(latestKnown(null, []), null);

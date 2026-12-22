@@ -36,7 +36,7 @@ const make = (opts = {}) => {
   const storage = createStorage(backend);
   const { api, saved } = fakeApi();
   let key = opts.key === undefined ? 'k' : opts.key;
-  const q = createQueue({ storage, api, getKey: () => key, now: () => new Date('2026-11-08T10:00:00Z') });
+  const q = createQueue({ storage, api, getKey: () => key });
   return { q, api, saved, storage, backend, setKey: k => (key = k) };
 };
 
@@ -61,7 +61,7 @@ test('offline: bleibt liegen, später genau einmal gesendet', async () => {
   const res = await q.flush();
   assert.equal(res.stoppedBy, 'network');
   assert.equal(q.pendingCount(), 2);
-  assert.equal(q.entries()[0].attempts, 1);
+  assert.equal(q.entries()[0].error, 'Server nicht erreichbar', 'Grund steht am Eintrag');
   assert.equal(api.calls, 1, 'nach dem ersten Netzfehler wird abgebrochen');
   api.mode = 'ok';
   const res2 = await q.flush();
@@ -90,20 +90,18 @@ test('abgelehnt: bleibt sichtbar mit Grund, blockiert die anderen nicht', async 
   q.add(r(1, { value: -1 }));
   q.add(r(2));
   const res = await q.flush();
-  assert.equal(res.rejected.length, 1);
   assert.equal(res.sent.length, 1);
   const [e] = q.entries();
   assert.equal(e.state, 'rejected');
   assert.equal(e.error, 'Ungültiger Zählerstand');
-  q.dismiss(e.id);
+  assert.equal(q.take(e.id).value, -1, 'zum Bearbeiten zurück');
   assert.equal(q.entries().length, 0);
 });
 
 test('Rückfrage: confirm sendet mit confirmed=true', async () => {
   const { q, saved } = make();
   q.add(r(1, { value: 23000 }));
-  const res = await q.flush();
-  assert.deepEqual(res.confirm, ['id-00000001']);
+  await q.flush();
   assert.equal(q.entries()[0].state, 'confirm');
   q.confirm('id-00000001');
   const res2 = await q.flush();
@@ -129,6 +127,38 @@ test('gleichzeitige flush-Aufrufe teilen sich einen Lauf', async () => {
   const [a, b] = await Promise.all([q.flush(), q.flush()]);
   assert.equal(a, b);
   assert.equal(api.calls, 1);
+});
+
+test('während des Sendens: neue Einträge kommen mit, der laufende lässt sich nicht entfernen', async () => {
+  const { q, api } = make();
+  const real = api.addReading;
+  api.addReading = async (rd, key) => {
+    if (rd.value === 2301) {
+      assert.equal(q.isSending('id-00000001'), true);
+      assert.equal(q.take('id-00000001'), null);
+      q.add(r(2));
+    }
+    return real(rd, key);
+  };
+  q.add(r(1));
+  assert.equal((await q.flush()).sent.length, 2);
+  assert.equal(q.entries().length, 0);
+});
+
+test('Speicher voll: opfert die zwischengespeicherte Übersicht; geht es gar nicht, meldet add false', () => {
+  const backend = memoryBackend();
+  const set = backend.setItem.bind(backend);
+  backend.setItem = (k, v) => {
+    if (k === 'gas.queue' && backend.m.has('gas.overview')) throw new Error('QuotaExceeded');
+    set(k, v);
+  };
+  set('gas.overview', '{}');
+  const q = createQueue({ storage: createStorage(backend), api: {}, getKey: () => 'k' });
+  assert.equal(q.add(r(1)), true);
+  assert.equal(q.entries().length, 1);
+  backend.setItem = () => { throw new Error('gesperrt'); };
+  assert.equal(q.add(r(2)), false);
+  assert.equal(q.entries().length, 1, 'der erste bleibt');
 });
 
 test('kaputter Speicherinhalt → leere Warteschlange statt Absturz', () => {

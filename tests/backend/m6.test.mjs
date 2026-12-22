@@ -127,7 +127,7 @@ function season(hours) {
 test('Dreimal täglich ablesen macht Modell und Prognose nicht unsicherer als einmal täglich', () => {
   const one = season([19]);
   const three = season([7, 13, 19]);
-  assert.ok(three.intervals.length > one.intervals.length + 90, 'alle Zeiträume bleiben sichtbar');
+  assert.ok(three.readingsCount > one.readingsCount + 90 && three.intervals.length === 100, 'alle zählen, die App bekommt die neuesten 100');
   assert.equal(three.model.n, one.model.n, 'Modell nutzt den letzten Stand des Tages');
   assert.equal(three.model.a, one.model.a);
   assert.equal(three.model.cv, one.model.cv);

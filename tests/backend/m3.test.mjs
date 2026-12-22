@@ -112,8 +112,7 @@ test('Prognose: reproduzierbar, Bänder geordnet, beendete Periode nur mit Umrec
   for (const f of [alt.forecast, neu.forecast]) {
     for (const k of ['kWh', 'cost', 'balance']) assert.ok(f[k].p10 <= f[k].p50 && f[k].p50 <= f[k].p80 && f[k].p80 <= f[k].p90, k);
   }
-  assert.equal(alt.forecast.unknownDays, 0);
-  assert.equal(alt.forecast.measuredShare, 1);
+  near(alt.forecast.m3.p90 - alt.forecast.m3.p10, 0, 0.01); // alles abgelesen, nichts geschätzt
   assert.equal(alt.forecast.mainUncertainty, 'Umrechnung');
   near(alt.forecast.cost.p50, alt.cost, 0.5);
   // ±3 % auf die Arbeitskosten → 80 %-Band ≈ 2 × 1,28 × 3 % × Arbeitskosten

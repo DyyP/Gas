@@ -1,6 +1,6 @@
 # Gaszähler V1 – Konzept
 
-Stand: 22.12.2026 · Status: **freigegeben**, M1–M6 umgesetzt.
+Stand: 22.12.2026 · Status: **freigegeben**, M1–M7 umgesetzt.
 Lebendes Dokument – Quelle der Wahrheit für Entscheidungen und für spätere Sessions.
 
 ---
@@ -68,6 +68,12 @@ Jahresabrechnung, 7-Tage-Vorhersage in der Prognose, ESP32-Sensor, Erinnerungen.
 | 22.12. | **M6: mehrere Ablesungen pro Tag** mit Uhrzeit (heute „jetzt“ vorausgefüllt, bei Nachträgen freiwillig; nötig, wenn der Tag schon einen Stand hat). Duplikat = gleicher Tag + Uhrzeit + Wert; höchstens 24 pro Tag; Uhrzeit nicht in der Zukunft (10 min Spielraum) | Wunsch Nutzer |
 | 22.12. | **M6:** Modell und Prognose nutzen nur den **letzten Stand des Tages**, mindestens 18 h nach dem vorigen verwendeten (`modelPairs_`); Tageswerte, Kosten, Wochen und Live-Zähler nutzen alle Stände | Idee Nutzer. Das Modell kennt nur Tagesmittel – der Tagesgang sähe wie Zufall aus. Simulation (3× täglich): Streuung 33 % → 7 %, 80-%-Bereich 81 € → 60 €; die 18 h fangen „abends, dann nur morgens“ ab (12 % → 8 %) |
 | 22.12. | **M6:** Plausibilität rechnet mit mindestens einem ganzen Tag, die Modellprüfung gegen den letzten Stand vor ≥ 18 h | beim Aufheizen laufen in wenigen Stunden große Teile des Tagesverbrauchs durch – sonst ständig Rückfragen |
+| 22.12. | **M7 (Code-Review), App:** Senden und Laden sind getrennt (`send`/`load`): Speichern wartet nie auf eine laufende Übersicht, und eine ältere Antwort überschreibt keine neuere. Schlüssel werden erst geprüft, dann gespeichert. Einträge der Warteschlange lassen sich bearbeiten und verwerfen; Abgelehntes kommt ins Formular zurück; Serverfehler heißen nicht mehr „offline“ | Funde nachgestellt: Speichern während des Ladens wurde nicht gesendet, falsche Schlüssel galten als „Verbunden“ |
+| 22.12. | **M7:** Service Worker prüft jede Datei per SHA-256 (`integrity`), `tools/stamp.mjs` schreibt Liste und Prüfsummen; Notbremse löscht nur den App-Cache | liefert GitHub kurz nach einem Update noch alte Dateien, schlägt die Installation fehl und die bisherige Version bleibt aktiv – keine Mischung möglich |
+| 22.12. | **M7, Zahlen:** Normalwerte und HGT der Monate zählen nur abgelesene Tagesanteile; Heizkalender vergleicht denselben Zeitraum beider Saisons; einzelne Ausreißer im Sheet werden ignoriert und gemeldet; „kommt noch“ enthält die Tage seit der letzten Ablesung; fehlender Tarif wird benannt statt mit 0 € gerechnet | vorher sah jeder Monat mit fehlenden Ablesungen sparsam aus (Test: 144 kWh gemessen gegen 778 kWh normal bei 20 % Abdeckung) |
+| 22.12. | **M7, Betrieb:** Zeilen werden angefügt, wenn ein Tab voll ist (1000); die App bekommt die neuesten 100 Zeiträume; die Prüfung vor dem Speichern rechnet ohne Prognose | bei 3 Ablesungen täglich: Tab nach 11 Monaten voll, Antwort nach 5 Jahren > 1 MB |
+| 22.12. | **Kein Wechsel auf `spreadsheets.currentonly`** (engere Berechtigung) | geht nur mit `getActiveSpreadsheet()`, und das gibt es laut Google in Web-Apps nicht ([Doku](https://developers.google.com/apps-script/guides/bound)) |
+| 22.12. | GitHub Actions auf v6 (Node 24), nicht per Prüfsumme fixiert | nur GitHubs eigene Actions, CI hat nur Leserechte und keine Geheimnisse – Fixieren brächte nur Pflegeaufwand |
 | 08.11. | **Backlog:** PDF-Export | Wunsch Nutzer „für später“ |
 | 08.11. | Optimierungen: nach dem Speichern keine zweite Übersichtsanfrage, beim Speichern bereits gelesene Daten weiterverwenden, `getDataRange` | Kaltstarts von Apps Script kosten bis ~15 s pro Anfrage; Übersichts-Cache erst nach Messung |
 
@@ -80,8 +86,8 @@ Jahresabrechnung, 7-Tage-Vorhersage in der Prognose, ESP32-Sensor, Erinnerungen.
                                ├─ HTTPS POST, text/plain-JSON ──►  Apps Script Web-App (/exec)  ──►  Google Sheet „GasWerte“
  PC-Browser ───────────────────┘   (Schlüssel im Body)              „Ausführen als: Ich“             (Freigabe: Eingeschränkt)
         ▲                                                                   ▲
-        │ statische Dateien                                                 │ nachts (Zeit-Trigger, ab M2)
- GitHub Pages (/docs)                                               DWD Opendata (Ersatz: Open-Meteo)
+        │ statische Dateien                                                 │ täglich 13–14 Uhr (Zeit-Trigger)
+ GitHub Pages (/docs)                                               DWD Opendata
 ```
 
 - Sheet = einzige Wahrheit. Gerechnet wird im Apps Script; die App zeigt an.
@@ -123,7 +129,7 @@ Modell („ausschließen“) · Erfasst_am · Notiz
 **Einstellungen** – Schlüssel · Wert · Beschreibung (M1: Mindestdatum, Zähler_aktuell, Plausi_max_m3_pro_Tag,
 Platzhalter_Zustandszahl 0,96, Platzhalter_Brennwert_kWh_m3 11,3; weitere ab M2)
 **Protokoll** (System, Warnschutz) – Zeit · Ebene · Ereignis · Details (rollierend ~600 Zeilen)
-**Ab M2:** Wetter, Tage, Monate, _Cache (System-Tabs)
+**Wetter, Tage, Monate** (System-Tabs) – HGT und HGT_Normal der Monate zählen nur abgelesene Tagesanteile
 
 ---
 
@@ -132,8 +138,10 @@ Platzhalter_Zustandszahl 0,96, Platzhalter_Brennwert_kWh_m3 11,3; weitere ab M2)
 - Zeitzone Europe/Berlin überall; Tagesrechnung über UTC-Tagesnummern (sommerzeitfest; Tage zählen 24 h).
 - Ablesezeitpunkt = Datum + Uhrzeit (Feld in der App; heute vorausgefüllt mit „jetzt“); ohne Uhrzeit gilt 12:00.
   Intervalle sind gebrochene Tage.
-- Ein Stand pro Tag und Zähler. Gleicher Tag + gleicher Wert → still ignoriert (sicher wiederholbar), anderer Wert → Konflikt.
-- Zählertausch: Zählernummer in allen Zeilen pflegen; Intervalle nie über Zähler hinweg.
+- Mehrere Stände pro Tag mit Uhrzeit. Gleicher Tag + Uhrzeit + Wert → still ignoriert (sicher wiederholbar), gleiche
+  Uhrzeit mit anderem Wert → Konflikt.
+- Zählertausch: Zählernummer in allen Zeilen pflegen; Intervalle nie über Zähler hinweg. Neue Ablesungen gehören zu
+  `Zähler_aktuell`, sonst zum zuletzt abgelesenen Zähler (`currentMeter_`).
 - Preise brutto; gerundet wird nur in der Anzeige.
 - Bekannte künftige Preise mit künftigem Gültig_ab eintragen; sonst gilt der letzte Tarif bis Periodenende.
 
@@ -149,7 +157,6 @@ Platzhalter_Zustandszahl 0,96, Platzhalter_Brennwert_kWh_m3 11,3; weitere ab M2)
   - Historie einmalig: `…/historical/tageswerte_KL_05906_<von>_<bis>_hist.zip` (Name ändert sich jährlich → aus dem
     Verzeichnis lesen), Apps Script entpackt mit `Utilities.unzip`, Text ISO-8859-1, `-999` = fehlt.
   - Definition: seit 01.04.2001 Mittel aus mind. 21 Stundenwerten; davor (T7 + T14 + 2·T21)/4 („Mannheimer Stunden“).
-    → **Klimajahre ab 2001** (einheitliche Definition).
 - **Lücken:** innerhalb ≤ 10 Tage linear interpoliert, am Ende (heute/gestern) ≤ 5 Tage fortgeschrieben; markiert
   („interpoliert“/„fortgeschrieben“ in `Tage`) und beim nächsten Lauf durch DWD-Werte ersetzt. Ohne Temperatur →
   Verbrauch des Intervalls gleichmäßig verteilt (Hinweis).
@@ -204,8 +211,8 @@ Ergebnis P10/P50/P90, Monatsbänder, Abschlagsempfehlung, größte Unsicherheits
 
 ### 6.6 Belastbarkeit (M3)
 
-Rot: < 3 Intervalle oder < 10 % HGT-Abdeckung · Gelb: < 40 % Abdeckung oder rel. Unsicherheit a > 10 % oder
-CV > 15 % · Grün: sonst. Dazu ein Satz in Klartext.
+Rot: < 3 Zeiträume oder < 15 % HGT-Abdeckung · Gelb: < 50 % Abdeckung oder rel. Unsicherheit a > 10 % · Grün: sonst.
+Die Streuung (CV) steht nur als Information im Klartext-Satz.
 
 ### 6.7 Analyse (M4, umgesetzt in `Insights.gs` + `docs/js/diagramme.js`)
 
@@ -229,8 +236,8 @@ CV > 15 % · Grün: sonst. Dazu ein Satz in Klartext.
 ### 6.8 Plausibilität (M1 umgesetzt)
 
 Hart (Server lehnt ab): ungültig, Zukunft, vor Mindestdatum, negativ, nicht monoton (auch beim Nachtragen),
-anderer Wert zum selben Zeitpunkt, weiterer Stand am Tag ohne Uhrzeit, Uhrzeit in der Zukunft, mehr als 24 pro Tag. Weich (Rückfrage, dann `confirmed`): > Plausi_max_m3_pro_Tag (Vorgabe 20) gegenüber
-einem Nachbarn. Ab M3: 99-%-Vorhersagebereich des Modells.
+anderer Wert zum selben Zeitpunkt, weiterer Stand am Tag ohne Uhrzeit, Uhrzeit in der Zukunft, mehr als 24 pro Tag. Weich (Rückfrage, dann `confirmed`):
+> Plausi_max_m3_pro_Tag (Vorgabe 20) gegenüber einem Nachbarn oder Abweichung vom Modell > max(3 σ, 2 m³).
 
 ---
 
@@ -260,12 +267,12 @@ Quoten (Privatkonto): 6 min/Ausführung, 90 min Trigger/Tag, 20.000 UrlFetch/Tag
 
 Ansichten Erfassen · Prognose · Analyse · Einstellungen (Hash-Routing, Leiste unten mit Symbolen). ES-Module: `api`,
 `queue`, `plausi`, `format`, `storage`, `render`, `charts` (SVG-Helfer, Prognose-Diagramm, Tooltip), `diagramme`
-(fünf Analyse-Karten), `main`. Diagramme als SVG ohne Bibliothek; Farben über CSS-Klassen, nur die Glut-Skala als
+(vier Analyse-Karten), `main`. Diagramme als SVG ohne Bibliothek; Farben über CSS-Klassen, nur die Glut-Skala als
 berechnete Farbe (CSP erlaubt keine Inline-Styles). Offline-Warteschlange (zuerst lokal speichern, dann senden; Zustände wartet/Rückfrage/
 abgelehnt; Auslöser Start, `online`, Sichtbarwerden, Knopf; Timeout 45 s wegen Kaltstarts). Service Worker:
 alle Dateien einer Version gemeinsam vorab gespeichert und nur aus diesem Cache ausgeliefert (nie gemischt),
 `config.js` Netz zuerst, API unberührt, `updateViaCache: 'none'`, Update-Prüfung beim Öffnen und Sichtbarwerden,
-danach einmal neu laden. `BUILD` = Prüfsumme der Dateien (`node tools/stamp.mjs`). Notbremse `guard.js`. Datum springt über
+danach einmal neu laden. Dateiliste mit Prüfsummen aus `node tools/stamp.mjs`. Notbremse `guard.js`. Datum springt über
 Mitternacht mit, solange du es nicht selbst änderst.
 
 ---
@@ -294,6 +301,7 @@ Grenze der Tests: Die Attrappe bildet Apps Script nach – echtes Verhalten prü
 | **M4 Dashboard** | Farben, Navigation mit Symbolen, Prognose-Diagramm, Live-Zähler, Analyse (Heizkurve, Monate gegen Normalwetter, Kosten pro Tag + Sparrechner, Heizkalender, Heizsaison), Tooltips | ✅ umgesetzt |
 | **M5 Feinschliff nach 1 Woche** | Prognose „Diese Saison“, Rückblick 4 Wochen, Heizkalender mit Vergleich, Heizkurve entfernt | ✅ umgesetzt |
 | **M6 Mehrere Ablesungen pro Tag** | Uhrzeitfeld, neue Duplikat- und Plausibilitätsregeln, Modell mit letztem Stand des Tages | ✅ umgesetzt |
+| **M7 Code-Review** | Speichern und Schlüssel robuster, Vergleiche nur über abgelesene Tage, Wachstum, Sonderfälle, Aufräumen | ✅ umgesetzt |
 | **Backlog** | Karte „Heute“ (Verbrauch zwischen den Ablesungen), PDF-Export (Jahresbericht), Wohnungs-Steckbrief (Recherche fertig, wartet auf Wohnfläche & Co.) | später |
 
 ---
@@ -303,8 +311,7 @@ Grenze der Tests: Die Attrappe bildet Apps Script nach – echtes Verhalten prü
 | Punkt | Umgang |
 |---|---|
 | Attrappe ≠ echtes Apps Script | Abnahme-Checkliste, konservative API-Nutzung |
-| DWD-Station fällt aus / wird verlegt | Open-Meteo als Ersatz, Lücken markiert |
-| 429 bei Open-Meteo (geteilte Google-IPs) | nur Ersatzquelle, Retry/Backoff |
+| DWD-Station fällt aus / wird verlegt | Fehler-Mail nach 3 Tagen, Lücken markiert, andere Station in den Einstellungen (Historie wird neu geladen) |
 | Kaltstart der Web-App bis ~15 s | Warteschlange, Timeout 45 s, Statusanzeige |
 | iOS räumt Speicher ungenutzter Web-Apps | Warteschlange sichtbar, Sheet ist Wahrheit |
 | Google ändert Web-App-Regeln | API versioniert, Architektur austauschbar |

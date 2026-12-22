@@ -26,13 +26,13 @@ const api = createApi({ url: API_URL });
 const getKey = () => storage.get('key', '');
 const queue = createQueue({ storage, api, getKey, onChange: () => renderAll() });
 let overview = storage.get('overview', null);
+let view = 'erfassen';
 let offline = false;
 let lastSync = 0;
-let syncing = null;
 
 const today = () => localIsoDate();
 const MIN_SCHEMA = 5; // Server-Schema, das diese App-Version mindestens braucht
-const CURRENT_SCHEMA = 6; // darunter fehlt etwas (6: mehrere Ablesungen pro Tag) → Hinweis auf das Update
+const CURRENT_SCHEMA = 7; // darunter läuft die App, aber mit altem Rechenstand → Hinweis auf das Update
 const AUTH_TEXT = 'Der Schlüssel ist falsch oder wurde geändert.';
 
 function hostOf(url) {
@@ -49,7 +49,6 @@ function setMsg(node, text, kind = '') {
 }
 
 function setOverview(o) {
-  if (!o) return;
   overview = o;
   storage.set('overview', o);
 }
@@ -88,50 +87,65 @@ function newestPending(entries) {
   return { ...best, newer: !last || readingT(best.date, best.time) > readingT(last.date, last.time) };
 }
 
+const OLD_TEXT = 'Das Skript im Sheet ist noch auf einem älteren Stand. Bitte das Update aus dem README durchführen (Code ersetzen, setup ausführen, neue Version bereitstellen).';
+
+/** Zeichnet die sichtbare Ansicht (die anderen beim Wechsel). */
 function renderAll() {
-  const entries = queue.entries();
-  renderQueue(dom, entries, {
-    confirm: id => {
-      queue.confirm(id);
-      sync();
-    },
-    dismiss: id => queue.dismiss(id),
-  });
-  renderMeter(dom, overview, newestPending(entries), today());
-  renderIntervals(dom.intervalRows, dom.intervalEmpty, overview ? overview.intervals : []);
   // Server-Skript älter als die App (Update im Sheet vergessen oder keine neue Version bereitgestellt)?
-  const serverOld = !!overview && (overview.schema || 0) < MIN_SCHEMA;
-  const oldText = 'Das Skript im Sheet ist noch auf einem älteren Stand. Bitte das Update aus dem README durchführen (Code ersetzen, setup ausführen, neue Version bereitstellen).';
-  const hints = overview ? overview.hints.slice() : [];
-  if (serverOld) hints.unshift({ level: 'warn', text: oldText });
-  else if (overview && (overview.schema || 0) < CURRENT_SCHEMA) {
-    hints.unshift({ level: 'warn', text: 'Mehrere Ablesungen pro Tag gehen erst nach dem Update des Skripts im Sheet (README: Code ersetzen, setup ausführen, neue Version bereitstellen).' });
-  }
-  renderHints(dom.hintsCard, dom.hintsList, hints);
-  const level = (overview && overview.insights && overview.insights.level) || null;
-  renderModel(dom.ratingText, dom.modelFacts, overview && overview.model, overview && overview.rating, level);
-  renderPeriods(dom.periodList, dom.periodEmpty, (overview && overview.periods) || [], {
-    mode: storage.get('forecastMode', 'long'),
-    level,
-    onMode: m => {
-      storage.set('forecastMode', m);
-      renderAll();
-    },
-  });
-  renderWeeks(dom, serverOld ? null : overview, storage.get('weeksUnit', 'm3'), () => {
-    storage.set('weeksUnit', storage.get('weeksUnit', 'm3') === 'kWh' ? 'm3' : 'kWh');
-    renderAll();
-  });
-  renderMonths(dom.monthRows, dom.monthEmpty, (overview && overview.months) || []);
-  renderAnalyse(dom, serverOld ? null : overview);
-  if (serverOld) dom.periodEmpty.textContent = dom.monthEmpty.textContent = dom.analyseEmpty.textContent = oldText;
-  const w = overview && overview.weather;
-  dom.weatherState.textContent = w && w.last ? `DWD-Station ${w.station}, Werte bis ${formatDate(w.last)} – Quelle: Deutscher Wetterdienst` : 'noch keine Daten';
-  const key = getKey();
-  dom.keyState.textContent = key ? `gespeichert (…${key.slice(-4)})` : 'fehlt';
-  dom.serverState.textContent = API_URL ? `${hostOf(API_URL)}${offline ? ' – nicht erreichbar' : ''}` : 'noch nicht eingetragen';
+  const schema = overview ? overview.schema || 0 : CURRENT_SCHEMA;
+  const o = schema < MIN_SCHEMA ? null : overview; // zu alt für Prognose, Analyse und Rückblick
   updateWhen();
+  RENDER[view](o, schema);
 }
+
+const RENDER = {
+  erfassen(o) {
+    const entries = queue.entries();
+    renderQueue(dom, entries, {
+      isSending: queue.isSending,
+      confirm: id => {
+        queue.confirm(id);
+        send();
+      },
+      edit,
+      dismiss: queue.take,
+    });
+    renderMeter(dom, overview, newestPending(entries), today());
+    renderWeeks(dom, o, storage.get('weeksUnit', 'm3'), () => {
+      storage.set('weeksUnit', storage.get('weeksUnit', 'm3') === 'kWh' ? 'm3' : 'kWh');
+      renderAll();
+    });
+  },
+  prognose(o, schema) {
+    const hints = overview ? overview.hints.slice() : [];
+    if (schema < CURRENT_SCHEMA) hints.unshift({ level: 'warn', text: OLD_TEXT });
+    renderHints(dom.hintsCard, dom.hintsList, hints);
+    const level = (o && o.insights && o.insights.level) || null;
+    renderModel(dom.ratingText, dom.modelFacts, o && o.model, o && o.rating, level);
+    renderPeriods(dom.periodList, dom.periodEmpty, (o && o.periods) || [], {
+      mode: storage.get('forecastMode', 'long'),
+      level,
+      onMode: m => {
+        storage.set('forecastMode', m);
+        renderAll();
+      },
+    });
+    dom.periodEmpty.textContent = schema < MIN_SCHEMA ? OLD_TEXT : 'Noch keine Periode – im Sheet im Tab „Perioden“ anlegen.';
+  },
+  analyse(o, schema) {
+    renderAnalyse(dom, o);
+    dom.analyseEmpty.textContent = schema < MIN_SCHEMA ? OLD_TEXT : 'Für die Analyse braucht es Wetterdaten und mindestens drei Ablesezeiträume.';
+    renderMonths(dom.monthRows, dom.monthEmpty, (o && o.months) || []);
+    renderIntervals(dom.intervalRows, dom.intervalEmpty, (o && o.intervals) || []);
+  },
+  einstellungen() {
+    const w = overview && overview.weather;
+    dom.weatherState.textContent = w && w.last ? `DWD-Station ${w.station}, Werte bis ${formatDate(w.last)} – Quelle: Deutscher Wetterdienst` : 'noch keine Daten';
+    const key = getKey();
+    dom.keyState.textContent = key ? `gespeichert (…${key.slice(-4)})` : 'fehlt';
+    dom.serverState.textContent = API_URL ? `${hostOf(API_URL)}${offline ? ' – nicht erreichbar' : ''}` : 'noch nicht eingetragen';
+  },
+};
 
 function showKeyForm(message) {
   dom.keyForm.hidden = false;
@@ -139,36 +153,59 @@ function showKeyForm(message) {
   if (location.hash && location.hash !== '#erfassen') location.hash = '#erfassen';
 }
 
-/**
- * Warteschlange senden; die Übersicht nur nachladen, wenn das Senden keine mitgebracht hat (spart eine
- * Anfrage – bei Kaltstart von Apps Script bis zu ~15 s). Fehler landen einheitlich in res.error.
- * Gleichzeitige Aufrufe teilen sich einen Lauf.
- */
-function sync() {
-  if (!API_URL || !getKey()) {
-    renderAll();
-    return Promise.resolve(null);
+/** Nach jeder Anfrage: Verbindungsanzeige, Schlüssel-Abfrage, neu zeichnen. */
+function settle(err) {
+  if (err && err.code === 'AUTH') showKeyForm(AUTH_TEXT);
+  setOffline(err instanceof NetworkError);
+  renderAll();
+}
+
+let writes = 0; // zählt Schreibantworten: Eine vorher gestartete Übersicht kennt die neue Ablesung nicht
+
+/** Wartende Ablesungen senden – auch während die Übersicht noch lädt. Der Server schickt die neue gleich mit. */
+async function send() {
+  const res = await queue.flush();
+  if (res.overview) {
+    writes++;
+    setOverview(res.overview);
   }
-  if (syncing) return syncing;
-  syncing = (async () => {
-    lastSync = Date.now();
-    const res = await queue.flush();
-    if (res.overview) setOverview(res.overview);
-    if (!res.stoppedBy && !res.overview) {
-      try {
-        setOverview((await api.overview(getKey())).overview);
-      } catch (err) {
-        res.error = err;
-      }
+  settle(res.error);
+  return res;
+}
+
+let loading = null; // { key, promise } der laufenden Anfrage
+
+/** Übersicht laden; gleichzeitige Aufrufe mit demselben Schlüssel teilen sich eine Anfrage. Ergebnis: Fehler oder null. */
+function load(key = getKey()) {
+  if (loading && loading.key === key) return loading.promise;
+  const before = writes;
+  const mine = { key };
+  mine.promise = api.overview(key).then(
+    data => {
+      if (loading === mine && writes === before) setOverview(data.overview);
+      return null;
+    },
+    err => err
+  ).then(err => {
+    if (loading === mine) {
+      loading = null;
+      settle(err);
     }
-    if (res.error && res.error.code === 'AUTH') showKeyForm(AUTH_TEXT);
-    setOffline(res.error instanceof NetworkError);
-    return res;
-  })().finally(() => {
-    syncing = null;
-    renderAll();
+    return err;
   });
-  return syncing;
+  loading = mine;
+  return mine.promise;
+}
+
+/** Beim Öffnen, Zurückkehren und bei neuer Verbindung: Wartendes senden, sonst frische Daten holen. */
+async function sync() {
+  if (!API_URL || !getKey()) return renderAll();
+  lastSync = Date.now();
+  if (queue.pendingCount()) {
+    const res = await send();
+    if (res.overview || res.error) return res.error;
+  }
+  return load();
 }
 
 function askConfirm(text) {
@@ -189,28 +226,43 @@ function askConfirm(text) {
   });
 }
 
+/** Holt einen Eintrag aus der Warteschlange zurück ins Formular. */
+function edit(id) {
+  const e = queue.take(id);
+  if (!e) return;
+  dom.date.value = e.date;
+  dom.time.value = e.time || '';
+  dom.value.value = String(e.value).replace('.', ',');
+  dom.date.dataset.auto = '0';
+  dom.time.dataset.auto = e.time ? '0' : '1';
+  updateWhen();
+  dom.value.focus();
+}
+
 /** Meldung nach dem Senden für genau diese Ablesung. */
 async function reportOutcome(id, res) {
-  const sent = res && res.sent.find(s => s.id === id);
+  const sent = res.sent.find(s => s.id === id);
   if (sent) return setMsg(dom.msg, sent.saved === 'duplicate' ? 'War schon gespeichert ✓' : 'Gespeichert ✓', 'ok');
-  const rejected = res && res.rejected.find(r => r.id === id);
-  if (rejected) {
-    queue.dismiss(id);
-    return setMsg(dom.msg, `Nicht gespeichert: ${rejected.message}`, 'error');
-  }
   const entry = queue.entries().find(e => e.id === id);
-  if (entry && entry.state === 'confirm') {
+  if (!entry) return setMsg(dom.msg, '');
+  // Zurück ins Formular – außer du tippst dort schon den nächsten Wert (dann bleibt der Eintrag in der Liste)
+  const back = () => !dom.value.value && edit(id);
+  if (entry.state === 'rejected') {
+    back();
+    return setMsg(dom.msg, `Nicht gespeichert: ${entry.error}`, 'error');
+  }
+  if (entry.state === 'confirm') {
     if (await askConfirm(entry.error)) {
       queue.confirm(id);
       setMsg(dom.msg, 'Wird gesendet …');
-      return reportOutcome(id, await sync());
+      return reportOutcome(id, await send());
     }
-    queue.dismiss(id);
-    return setMsg(dom.msg, 'Verworfen – bitte den Wert prüfen.', 'warn');
+    back();
+    return setMsg(dom.msg, 'Nicht gespeichert – bitte den Wert prüfen.', 'warn');
   }
-  if (!getKey()) return setMsg(dom.msg, 'Lokal gespeichert – zum Senden fehlt noch der Schlüssel.', 'warn');
-  if (!API_URL) return setMsg(dom.msg, 'Lokal gespeichert – die App ist noch nicht mit dem Server verbunden.', 'warn');
-  return setMsg(dom.msg, 'Offline gespeichert – wird gesendet, sobald eine Verbindung besteht.', 'warn');
+  if (res.stoppedBy === 'nokey') return setMsg(dom.msg, 'Lokal gespeichert – zum Senden fehlt noch der Schlüssel.', 'warn');
+  if (!res.error || res.error instanceof NetworkError) return setMsg(dom.msg, 'Offline gespeichert – wird automatisch nachgesendet.', 'warn');
+  return setMsg(dom.msg, `Auf dem Gerät gespeichert, aber noch nicht im Sheet: ${res.error.message}`, 'warn');
 }
 
 dom.readingForm.addEventListener('submit', async e => {
@@ -234,13 +286,16 @@ dom.readingForm.addEventListener('submit', async e => {
     if (!(await askConfirm(check.warn))) return dom.value.focus();
     reading.confirmed = true;
   }
+  if (!queue.add(reading)) { // zuerst lokal – geht nicht verloren
+    return setMsg(dom.msg, 'Nicht gespeichert: Der Browser-Speicher ist voll oder gesperrt. Bitte den Wert notieren.', 'error');
+  }
   dom.date.dataset.auto = dom.time.dataset.auto = '1';
-  queue.add(reading); // zuerst lokal – geht nicht verloren
   dom.value.value = '';
+  updateWhen();
   dom.saveBtn.disabled = true;
   setMsg(dom.msg, 'Wird gesendet …');
   try {
-    await reportOutcome(reading.id, await sync());
+    await reportOutcome(reading.id, await send());
   } finally {
     dom.saveBtn.disabled = false;
   }
@@ -262,16 +317,18 @@ dom.keyForm.addEventListener('submit', async e => {
   e.preventDefault();
   const key = dom.keyInput.value.trim();
   if (!key) return setMsg(dom.keyMsg, 'Bitte den Schlüssel eingeben.', 'error');
+  setMsg(dom.keyMsg, 'Wird geprüft …');
+  const err = await load(key); // genau dieser Schlüssel; ein falscher ersetzt den bisherigen nicht
+  if (err && err.code === 'AUTH') return;
   storage.set('key', key);
   dom.keyInput.value = '';
   dom.keyForm.hidden = true;
-  setMsg(dom.msg, 'Verbinde …');
-  const err = (await sync() || {}).error;
-  if (!err) setMsg(dom.msg, 'Verbunden ✓', 'ok');
-  else setMsg(dom.msg, err.code === 'AUTH' ? '' : err.message, 'error');
+  if (err) return setMsg(dom.msg, `Schlüssel gespeichert, aber noch nicht geprüft: ${err.message}`, 'warn');
+  setMsg(dom.msg, 'Verbunden ✓', 'ok');
+  if (queue.pendingCount()) send();
 });
 
-dom.flushBtn.addEventListener('click', () => sync());
+dom.flushBtn.addEventListener('click', () => send());
 dom.changeKeyBtn.addEventListener('click', () => showKeyForm(''));
 dom.reloadBtn.addEventListener('click', () => location.reload());
 
@@ -279,7 +336,7 @@ dom.testBtn.addEventListener('click', async () => {
   if (!API_URL) return setMsg(dom.testMsg, 'Keine API-URL eingetragen (docs/config.js).', 'error');
   if (!getKey()) return setMsg(dom.testMsg, 'Kein Schlüssel gespeichert.', 'error');
   setMsg(dom.testMsg, 'Teste …');
-  const err = (await sync() || {}).error;
+  const err = await sync();
   if (!err) return setMsg(dom.testMsg, `Verbindung ok – ${overview.readingsCount} Ablesung(en) im Sheet.`, 'ok');
   if (navigator.onLine === false) return setMsg(dom.testMsg, 'Kein Internet.', 'error');
   const check = err instanceof NetworkError ? '. Prüfe: Web-App-URL in config.js, Bereitstellung mit Zugriff „Jeder“, Internetverbindung.' : '';
@@ -287,16 +344,16 @@ dom.testBtn.addEventListener('click', async () => {
 });
 
 // Ansichten über den Hash (#erfassen, #prognose, #analyse, #einstellungen); alte Lesezeichen #auswertung → Prognose
-const VIEWS = ['erfassen', 'prognose', 'analyse', 'einstellungen'];
 function route() {
   const hash = location.hash.slice(1) === 'auswertung' ? 'prognose' : location.hash.slice(1);
-  const name = VIEWS.includes(hash) ? hash : 'erfassen';
-  for (const v of VIEWS) {
-    $(`view-${v}`).hidden = v !== name;
+  view = hash in RENDER ? hash : 'erfassen';
+  for (const v of Object.keys(RENDER)) {
+    $(`view-${v}`).hidden = v !== view;
     const tab = $(`tab-${v}`);
-    if (v === name) tab.setAttribute('aria-current', 'page');
+    if (v === view) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
+  renderAll();
 }
 window.addEventListener('hashchange', () => {
   route();
@@ -307,7 +364,7 @@ window.addEventListener('hashchange', () => {
 setInterval(() => {
   if (document.visibilityState !== 'visible') return;
   updateWhen();
-  if (!dom.odo.hidden) renderMeter(dom, overview, newestPending(queue.entries()), today());
+  if (view === 'erfassen' && !dom.odo.hidden) renderMeter(dom, overview, newestPending(queue.entries()), today());
 }, 10000);
 
 // Wieder sichtbar (iOS friert Home-Bildschirm-Apps oft nur ein): Datum aktualisieren, Daten holen, nach Updates sehen.
@@ -342,14 +399,13 @@ if ('serviceWorker' in navigator) {
 
 // Start
 dom.appVersion.textContent = APP_VERSION;
-route();
 if (!API_URL) {
   dom.setupNotice.hidden = false;
   dom.setupNotice.textContent =
     'Die App ist noch nicht mit dem Server verbunden: In docs/config.js die Web-App-URL (…/exec) eintragen – siehe README, Schritt „Einrichtung“. Ablesungen werden bis dahin lokal gespeichert.';
 }
 setOffline(false);
-renderAll();
+route();
 if (API_URL && !getKey()) showKeyForm('');
 else sync();
 window.gasStarted = true; // für js/guard.js: App läuft

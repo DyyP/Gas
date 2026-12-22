@@ -134,7 +134,7 @@ test('computeAll_: Tarifwechsel mitten im Ableseintervall, Perioden-Saldo, Monat
   assert.match(res.hints.map(h => h.text).join('\n'), /Periode „Alt“: .* ohne Ablesung/);
   const nov = res.months.find(m => m.month === '2026-11');
   assert.equal(nov.days, 5);
-  assert.equal(nov.hgt, 50);
+  assert.equal(nov.hgt, 25, 'nur die 2,5 abgelesenen Tage zählen');
   assert.equal(res.months[0].month, '2025-11', 'Tage ab Periodenbeginn, auch ohne Ablesung');
   assert.equal(res.months[0].m3, 0);
 });

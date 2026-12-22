@@ -37,11 +37,11 @@ export function checkReading(reading, ctx) {
   return {};
 }
 
-/** Neuester bekannter Stand: aus der Übersicht oder aus noch nicht gesendeten Einträgen. */
+/** Neuester bekannter Stand: aus der Übersicht oder wartenden Einträgen (nicht aus offenen Rückfragen oder Abgelehntem). */
 export function latestKnown(overviewLast, queueEntries) {
   let best = overviewLast ? { date: overviewLast.date, time: overviewLast.time, value: overviewLast.value } : null;
   for (const e of queueEntries) {
-    if (e.state === 'rejected') continue;
+    if (e.state !== 'pending') continue;
     if (!best || readingT(e.date, e.time) > readingT(best.date, best.time)) best = { date: e.date, time: e.time, value: e.value };
   }
   return best;

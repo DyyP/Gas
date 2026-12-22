@@ -1,6 +1,6 @@
 // Notbremse (klassisches Skript, läuft auch wenn die App-Module nicht laden): Meldet sich die App nicht innerhalb
-// von 8 s als gestartet, holt der Service Worker die neueste Version vollständig (alle Dateien gemeinsam, am
-// Browser-Cache vorbei) und die Seite lädt einmal neu. Klappt es dann immer noch nicht, steht der Fehler da.
+// von 8 s als gestartet, wird die zwischengespeicherte App gelöscht und die Seite einmal neu geladen – alle Dateien
+// kommen dann frisch vom Server. Klappt es immer noch nicht, steht der Fehler da.
 // Gespeicherte Daten (Schlüssel, Warteschlange) bleiben immer erhalten.
 (function () {
   var FLAG = 'gas.recovering';
@@ -48,11 +48,14 @@
         location.reload();
       }
     }
-    if (!navigator.serviceWorker) return reload();
-    // Neue Version übernimmt die Seite → neu laden; findet sich keine, nach kurzer Zeit trotzdem neu laden
-    navigator.serviceWorker.addEventListener('controllerchange', reload);
-    navigator.serviceWorker
-      .register('./sw.js', { scope: './', updateViaCache: 'none' })
+    if (!navigator.serviceWorker || !window.caches) return reload();
+    navigator.serviceWorker.addEventListener('controllerchange', reload); // neue Version übernimmt die Seite
+    caches
+      .keys()
+      .then(function (names) {
+        return Promise.all(names.filter(function (n) { return n.indexOf('gas-shell-') === 0; }).map(function (n) { return caches.delete(n); }));
+      })
+      .then(function () { return navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }); })
       .then(function (reg) {
         return reg.update().then(function () { return reg; });
       })

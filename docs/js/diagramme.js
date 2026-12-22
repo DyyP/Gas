@@ -63,7 +63,7 @@ const yearLabel = y => `${y}/${String(y + 1).slice(2)}`;
 let shownYear = null; // gewähltes Heizjahr (Startjahr); bleibt beim Neuzeichnen erhalten
 
 function monthsCard(node, months, model, season) {
-  const withData = months.filter(m => typeof m.kWhNormal === 'number');
+  const withData = months.filter(m => typeof m.kWhNormal === 'number' && m.coverage > 0);
   const current = season ? Number(season.start.slice(0, 4)) : null;
   const years = [...new Set(withData.map(m => heatYear(m.month)).concat(current === null ? [] : [current]))].sort();
   if (!withData.length || !years.length) return false;
@@ -81,7 +81,7 @@ function monthsCard(node, months, model, season) {
   });
   const list = slots.filter(x => x.m).map(x => x.m);
 
-  head(node, 'Monate · Heizjahr', 'Du gegen normales Wetter', 'Bernstein: dein Verbrauch. Schraffiert: was dein Modell bei normalem Wetter (Mittel seit 2020) erwarten würde.');
+  head(node, 'Monate · Heizjahr', 'Du gegen normales Wetter', 'Bernstein: dein Verbrauch. Schraffiert: was dein Modell bei normalem Wetter an denselben Tagen erwarten würde.');
   if (years.length > 1) {
     const seg = html('div', 'seg');
     seg.setAttribute('role', 'group');
@@ -283,7 +283,7 @@ function dayCostCard(node, model0, ins) {
       ['good', `▼ ${fmt(s.kWh)} kWh`, `≈ ${pct(s.share)} weniger Gas`],
       ['good', s.eur === null ? '–' : `▼ ${fmt(s.eur)} €`, 'pro Jahr'],
     ]));
-    node.append(html('p', 'foot', `Näherung aus deinem Modell: 1 °C kühler ≈ Heizgrenze 1 °C tiefer, bei normalem Wetter. Die bekannte Faustregel (≈ 6 %) gilt für Häuser mit Heizgrenze um 15–20 °C – du heizt erst unter ${temp(model.theta)}, dadurch wirkt jedes Grad stärker.`));
+    node.append(html('p', 'foot', `Näherung aus deinem Modell: 1 °C kühler ≈ Heizgrenze 1 °C tiefer, bei normalem Wetter. ${model.theta < 15 ? `Die bekannte Faustregel (≈ 6 %) gilt für Häuser mit Heizgrenze um 15–20 °C – du heizt erst unter ${temp(model.theta)}, dadurch wirkt jedes Grad stärker.` : ''}`));
   }
   return true;
 }
@@ -367,29 +367,20 @@ function calendarCard(node, ins) {
   scale.append(document.createTextNode(`viel (${fmt(vmax)}+ kWh)`));
   node.append(scale);
 
-  // Gleicher Stichtag: diese Saison bis heute gegen die Vergleichssaison bis zum selben Kalendertag
-  const sumUntil = (y, mmdd) => {
-    const end = `${mmdd >= '08-01' ? y : y + 1}-${mmdd}`;
-    let sum = 0;
-    let first = null;
-    for (const d of days) {
-      if (heatYear(d.date.slice(0, 7)) !== y || d.date > end || d.kWh === null) continue;
-      sum += d.kWh;
-      if (!first && d.covered > 0) first = d.date;
-    }
-    return { sum, first };
-  };
-  const mmdd = today.slice(5);
-  const cur = sumUntil(current, mmdd);
+  // Gleicher Zeitraum in beiden Saisons: nur Tage im Jahr, für die es in beiden Ablesungen gibt
   if (compareYear !== null) {
-    const cmp = sumUntil(compareYear, mmdd);
-    const d = cmp.sum > 0 ? cur.sum / cmp.sum - 1 : null;
-    const late = cmp.first && cmp.first > `${compareYear}-08-01`;
-    node.append(rich('insight', [
-      `Bis heute (${formatDateShort(today)}): `, [`${fmt(cur.sum)} kWh`], ` – in ${yearLabel(compareYear)} bis zum selben Tag `, [`${fmt(cmp.sum)} kWh`],
-      d === null ? '.' : ` (${d < 0 ? '▼' : '▲'} ${pct(d)}).`,
-      late ? ` Ablesungen dort erst ab ${formatDate(cmp.first)}.` : '',
-    ]));
+    const pos = d => (d.date.slice(5) >= '08-01' ? '0-' : '1-') + d.date.slice(5); // Reihenfolge im Heizjahr
+    const [cur, cmp] = [current, compareYear].map(y => new Map(days.filter(d => d.covered > 0 && heatYear(d.date.slice(0, 7)) === y).map(d => [pos(d), d])));
+    const both = [...cur.keys()].filter(k => cmp.has(k));
+    if (both.length) {
+      const sum = m => both.reduce((s, k) => s + m.get(k).kWh, 0);
+      const d = sum(cmp) > 0 ? sum(cur) / sum(cmp) - 1 : null;
+      const short = k => formatDateShort(cur.get(k).date);
+      node.append(rich('insight', [
+        `${short(both[0])} bis ${short(both[both.length - 1])}: `, [`${fmt(sum(cur))} kWh`], ` – in ${yearLabel(compareYear)} im selben Zeitraum `, [`${fmt(sum(cmp))} kWh`],
+        d === null ? '.' : Math.abs(d) < 0.005 ? ' (gleich viel).' : ` (${d < 0 ? '▼' : '▲'} ${pct(d)}).`,
+      ]));
+    }
   }
   node.append(html('p', 'foot', 'Zwischen zwei Ablesungen wird der Verbrauch nach Temperatur auf die Tage verteilt – einzelne Tage sind also geschätzt, die Summe über alle Tage stimmt mit den Ablesungen überein.'));
   return true;

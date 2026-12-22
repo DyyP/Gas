@@ -103,7 +103,7 @@ function distributeReadings_(pairs, temps, heizgrenze, weights) {
 
 /** Grundpreis pro Tag aus Monatspreis: „Jahr“ = × 12 / 365, „Kalendermonat“ = / Tage des Monats. */
 function basePerDay_(gpMonth, iso, method) {
-  if (method === 'Kalendermonat') return gpMonth / daysInMonth_(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)));
+  if (String(method).toLowerCase() === 'kalendermonat') return gpMonth / daysInMonth_(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)));
   return (gpMonth * 12) / 365;
 }
 
@@ -155,7 +155,7 @@ function dailyNormals_(weather, fromYear, toYear, heizgrenze) {
 /**
  * Gesamtrechnung. in: { readings (bereinigt, sortiert), pairs (readingPairs_), weather {iso: tm}, conversions, placeholder,
  * tariffs [{from, ap, gp}], payments [{from, amount, day}], periods [{name, start, end}], settings, today }
- * Rückgabe { days, months, periods, model, season, rating, temps, hints, weatherLast }.
+ * Rückgabe { days, months, periods, model, normals (HGT je MM-TT bei model.theta), season, rating, temps, hints, weatherLast }.
  */
 function computeAll_(input) {
   const s = input.settings;
@@ -233,7 +233,7 @@ function computeAll_(input) {
       // ±3 % solange Platzhalter/Schätzung, sonst ±0,5 % (der Brennwert schwankt von Monat zu Monat)
       const last = input.conversions[input.conversions.length - 1];
       const estimated = days.some(d => d.date >= p.start && d.date <= p.end && d.factorSource !== 'Rechnung') || (p.end > to && !(last && last.status === 'Rechnung'));
-      const u = estimated ? (s.Unsicherheit_Umrechnung_Prozent || 3) / 100 : 0.005;
+      const u = estimated ? s.Unsicherheit_Umrechnung_Prozent / 100 : 0.005;
       sum.forecast = forecastPeriod_(p, Object.assign({ u: u }, fctx));
       // „Wenn du so weiterheizt wie diese Saison“: gleiches Wetter, Modell aus den Ablesungen der Saison
       if (sum.status === 'läuft' && season) {
@@ -245,9 +245,13 @@ function computeAll_(input) {
     return sum;
   });
   if (!model && input.pairs.length) hints.push({ level: 'info', text: modelRating_(null).text });
-  return { days: days, months: aggregateMonths_(days), periods: periods, model: model, season: season, rating: modelRating_(model), temps: temps, hints: hints, weatherLast: weatherLast };
+  return { days: days, months: aggregateMonths_(days), periods: periods, model: model, normals: normals, season: season, rating: modelRating_(model), temps: temps, hints: hints, weatherLast: weatherLast };
 }
 
+/**
+ * Monatswerte. HGT und Normalwerte zählen wie der Verbrauch nur die abgelesenen Tagesanteile – sonst sähe jeder Monat
+ * mit fehlenden Ablesungen sparsam aus.
+ */
 function aggregateMonths_(days) {
   const map = {};
   const order = [];
@@ -259,13 +263,13 @@ function aggregateMonths_(days) {
     }
     const m = map[k];
     m.days++;
-    m.hgt += d.hgt || 0;
+    m.hgt += d.covered * (d.hgt || 0);
     if (d.hgtNormal === null) m.normalOk = false;
-    else m.hgtNormal += d.hgtNormal;
+    else m.hgtNormal += d.covered * d.hgtNormal;
     m.m3 += d.m3 || 0;
     m.kWh += d.kWh || 0;
     if (d.kWhNormal === null || d.kWhNormal === undefined) m.kWhNormalOk = false;
-    else m.kWhNormal += d.kWhNormal;
+    else m.kWhNormal += d.covered * d.kWhNormal;
     m.covered += d.covered;
     if (d.costBase === null || (d.covered > 0 && d.costWork === null)) m.costOk = false;
     m.cost += (d.costWork || 0) + (d.costBase || 0);
@@ -318,7 +322,7 @@ function summarizePeriod_(p, days, paymentRows, today, hints) {
   const complete = elapsedDays > 0 && uncovered < 0.01;
   if (tariffMissing) hints.push({ level: 'warn', text: 'Periode „' + p.name + '“: Für manche Tage fehlt ein Tarif (Tab „Tarife“).' });
   if (ended && !complete) {
-    hints.push({ level: 'warn', text: 'Periode „' + p.name + '“: ' + round_(uncovered, 1) + ' Tag(e) ohne Ablesung – Verbrauch dort fehlt in der Summe.' });
+    hints.push({ level: 'warn', text: 'Periode „' + p.name + '“: ' + round_(uncovered, 1) + ' Tag(e) ohne Ablesung.' });
   }
   if (!all.length && p.start <= today) hints.push({ level: 'info', text: 'Periode „' + p.name + '“: keine Abschläge eingetragen (Tab „Abschläge“).' });
   const cost = costWork + costBase;
@@ -328,6 +332,7 @@ function summarizePeriod_(p, days, paymentRows, today, hints) {
     end: p.end,
     status: ended ? 'beendet' : p.start > today ? 'zukünftig' : 'läuft',
     complete: complete,
+    tariffMissing: tariffMissing,
     totalDays: totalDays,
     elapsedDays: elapsedDays,
     measuredUntil: measuredUntil,

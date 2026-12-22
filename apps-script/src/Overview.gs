@@ -35,7 +35,7 @@ function computeFromInputs_(inp) {
     today: today,
   };
   const result = computeAll_(input);
-  const intervals = buildIntervals_(pairs.pairs, inp.conversions.rows, placeholder, result.temps);
+  const intervals = buildIntervals_(pairs.pairs, inp.conversions.rows, placeholder);
   const now = now_();
   const nowT = dayNumber_(today) + (parseTime_(Utilities.formatDate(now, TZ, 'HH:mm')) || 0) / 1440;
   const insights = cleaned.readings.length ? insights_(result, input, nowT) : null;
@@ -71,13 +71,14 @@ function computeFromSheet_(ss) {
   return computeFromInputs_(readInputs_(ss));
 }
 
+const MAX_INTERVALS = 100; // so viele Zeiträume gehen an die App (die neuesten) – hält die Antwort auch nach Jahren klein
+
 /** Übersicht für die App; `c` = Ergebnis von computeFromInputs_ (sonst wird gelesen und gerechnet). */
 function buildOverview_(ss, c) {
   c = c || computeFromSheet_(ss);
   const s = c.s;
   const m = c.result.model;
-  let last = null;
-  for (const r of c.readings) if (!last || r.t > last.t) last = r;
+  const last = lastReading_(c.readings, currentMeter_(s, c.readings));
   const factorToday = factorAt_(c.conversions, c.today, c.placeholder).factor;
   return {
     generatedAt: now_().toISOString(),
@@ -87,8 +88,8 @@ function buildOverview_(ss, c) {
     settings: { minDate: s.Mindestdatum || MIN_DATE, maxPerDay: s.Plausi_max_m3_pro_Tag },
     last: last ? { date: last.date, time: last.minutes === null ? null : formatTime_(last.minutes), value: last.value } : null,
     readingsCount: c.readings.length,
-    intervals: c.intervals,
-    months: c.result.months.slice(-14),
+    intervals: c.intervals.slice(0, MAX_INTERVALS),
+    months: c.result.months,
     periods: c.result.periods,
     model: m
       ? {
@@ -101,7 +102,6 @@ function buildOverview_(ss, c) {
           excluded: m.excluded,
           coverage: round_(m.coverage, 3),
           cv: m.cv === null ? null : round_(m.cv, 3),
-          relSeA: round_(m.relSeA, 3),
         }
       : null,
     rating: c.result.rating,
