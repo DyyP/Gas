@@ -86,6 +86,7 @@ function addReadingAction_(ss, input) {
     const before = computeFromInputs_(inp);
     const res = checkNewReading_(r, inp.readings.readings, {
       today: before.today,
+      nowMinutes: before.nowMinutes,
       minDate: s.Mindestdatum,
       maxPerDay: s.Plausi_max_m3_pro_Tag,
       expect: modelExpectation_(before.result),

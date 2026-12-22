@@ -1,6 +1,6 @@
 # Gaszähler V1 – Konzept
 
-Stand: 13.11.2026 · Status: **freigegeben**, M1–M5 umgesetzt.
+Stand: 22.12.2026 · Status: **freigegeben**, M1–M6 umgesetzt.
 Lebendes Dokument – Quelle der Wahrheit für Entscheidungen und für spätere Sessions.
 
 ---
@@ -65,6 +65,9 @@ Jahresabrechnung, 7-Tage-Vorhersage in der Prognose, ESP32-Sensor, Erinnerungen.
 | 13.11. | **M5:** „Letzte 4 Wochen“ unter dem Eingabeformular: Kalenderwochen Mo–So, nur Fakten bis zur letzten Ablesung, Tippen wechselt m³ ↔ kWh | Wunsch Nutzer: Rückblick ohne Vorhersage |
 | 13.11. | **M5:** Heizkalender nur Heizmonate (normaler Bedarf ≥ 1 % des Jahres, bei dir Okt–Mai; plus Monate mit echtem Heizen), zwei Kalender untereinander: aktuelle Saison und Vergleichssaison per Auswahl, gleiche Farbskala, Monatssummen, Vergleich „bis zum selben Tag“ | Wunsch Nutzer |
 | 13.11. | **M5:** Heizkurve entfernt; Reihenfolge Monate · Heizkalender · Kosten pro Tag · Heizsaison | Wunsch Nutzer: Heizkurve und Kosten pro Tag zeigen dasselbe |
+| 22.12. | **M6: mehrere Ablesungen pro Tag** mit Uhrzeit (heute „jetzt“ vorausgefüllt, bei Nachträgen freiwillig; nötig, wenn der Tag schon einen Stand hat). Duplikat = gleicher Tag + Uhrzeit + Wert; höchstens 24 pro Tag; Uhrzeit nicht in der Zukunft (10 min Spielraum) | Wunsch Nutzer |
+| 22.12. | **M6:** Modell und Prognose nutzen nur den **letzten Stand des Tages**, mindestens 18 h nach dem vorigen verwendeten (`modelPairs_`); Tageswerte, Kosten, Wochen und Live-Zähler nutzen alle Stände | Idee Nutzer. Das Modell kennt nur Tagesmittel – der Tagesgang sähe wie Zufall aus. Simulation (3× täglich): Streuung 33 % → 7 %, 80-%-Bereich 81 € → 60 €; die 18 h fangen „abends, dann nur morgens“ ab (12 % → 8 %) |
+| 22.12. | **M6:** Plausibilität rechnet mit mindestens einem ganzen Tag, die Modellprüfung gegen den letzten Stand vor ≥ 18 h | beim Aufheizen laufen in wenigen Stunden große Teile des Tagesverbrauchs durch – sonst ständig Rückfragen |
 | 08.11. | **Backlog:** PDF-Export | Wunsch Nutzer „für später“ |
 | 08.11. | Optimierungen: nach dem Speichern keine zweite Übersichtsanfrage, beim Speichern bereits gelesene Daten weiterverwenden, `getDataRange` | Kaltstarts von Apps Script kosten bis ~15 s pro Anfrage; Übersichts-Cache erst nach Messung |
 
@@ -127,7 +130,7 @@ Platzhalter_Zustandszahl 0,96, Platzhalter_Brennwert_kWh_m3 11,3; weitere ab M2)
 ## 5. Konventionen
 
 - Zeitzone Europe/Berlin überall; Tagesrechnung über UTC-Tagesnummern (sommerzeitfest; Tage zählen 24 h).
-- Ablesezeitpunkt = Datum + Uhrzeit; App speichert die Uhrzeit, wenn das Datum „heute“ ist; sonst 12:00.
+- Ablesezeitpunkt = Datum + Uhrzeit (Feld in der App; heute vorausgefüllt mit „jetzt“); ohne Uhrzeit gilt 12:00.
   Intervalle sind gebrochene Tage.
 - Ein Stand pro Tag und Zähler. Gleicher Tag + gleicher Wert → still ignoriert (sicher wiederholbar), anderer Wert → Konflikt.
 - Zählertausch: Zählernummer in allen Zeilen pflegen; Intervalle nie über Zähler hinweg.
@@ -226,7 +229,7 @@ CV > 15 % · Grün: sonst. Dazu ein Satz in Klartext.
 ### 6.8 Plausibilität (M1 umgesetzt)
 
 Hart (Server lehnt ab): ungültig, Zukunft, vor Mindestdatum, negativ, nicht monoton (auch beim Nachtragen),
-anderer Wert am selben Tag. Weich (Rückfrage, dann `confirmed`): > Plausi_max_m3_pro_Tag (Vorgabe 20) gegenüber
+anderer Wert zum selben Zeitpunkt, weiterer Stand am Tag ohne Uhrzeit, Uhrzeit in der Zukunft, mehr als 24 pro Tag. Weich (Rückfrage, dann `confirmed`): > Plausi_max_m3_pro_Tag (Vorgabe 20) gegenüber
 einem Nachbarn. Ab M3: 99-%-Vorhersagebereich des Modells.
 
 ---
@@ -290,7 +293,8 @@ Grenze der Tests: Die Attrappe bildet Apps Script nach – echtes Verhalten prü
 | **M3 Modell & Prognose** | Modell mit Heizgrenze, Monte Carlo, Ampel, Abschlagsempfehlung, Plausibilität mit Modell | ✅ umgesetzt |
 | **M4 Dashboard** | Farben, Navigation mit Symbolen, Prognose-Diagramm, Live-Zähler, Analyse (Heizkurve, Monate gegen Normalwetter, Kosten pro Tag + Sparrechner, Heizkalender, Heizsaison), Tooltips | ✅ umgesetzt |
 | **M5 Feinschliff nach 1 Woche** | Prognose „Diese Saison“, Rückblick 4 Wochen, Heizkalender mit Vergleich, Heizkurve entfernt | ✅ umgesetzt |
-| **Backlog** | PDF-Export (Jahresbericht), Wohnungs-Steckbrief (Recherche fertig, wartet auf Wohnfläche & Co.) | später |
+| **M6 Mehrere Ablesungen pro Tag** | Uhrzeitfeld, neue Duplikat- und Plausibilitätsregeln, Modell mit letztem Stand des Tages | ✅ umgesetzt |
+| **Backlog** | Karte „Heute“ (Verbrauch zwischen den Ablesungen), PDF-Export (Jahresbericht), Wohnungs-Steckbrief (Recherche fertig, wartet auf Wohnfläche & Co.) | später |
 
 ---
 

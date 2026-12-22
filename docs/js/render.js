@@ -144,12 +144,17 @@ export function renderIntervals(tbody, empty, intervals) {
   tbody.replaceChildren();
   empty.hidden = intervals.length > 0;
   for (const i of intervals) {
-    const label = `${formatDateShort(i.from)}–${formatDate(i.to)}${i.meter && intervals.some(x => x.meter !== i.meter) ? ` (${i.meter})` : ''}`;
+    // Innerhalb eines Tages mit Uhrzeit (ohne Angabe gilt 12:00)
+    const clock = t => t || '12:00';
+    const span = i.from === i.to
+      ? `${formatDateShort(i.to)} ${clock(i.fromTime)}–${clock(i.toTime)}`
+      : i.days < 1 ? `${formatDateShort(i.from)} ${clock(i.fromTime)}–${formatDateShort(i.to)} ${clock(i.toTime)}` : `${formatDateShort(i.from)}–${formatDate(i.to)}`;
+    const label = `${span}${i.meter && intervals.some(x => x.meter !== i.meter) ? ` (${i.meter})` : ''}`;
     const row = el(
       'tr',
       i.excluded ? { class: 'excluded', title: 'Im Modell ausgeschlossen' } : {},
       el('td', { text: label }),
-      el('td', { text: formatNumber(i.days, i.days % 1 === 0 ? 0 : 1) }),
+      el('td', { text: i.days < 0.95 ? `${formatNumber(i.days * 24, i.days < 1 / 24 ? 1 : 0)} h` : formatNumber(i.days, i.days % 1 === 0 ? 0 : 1) }),
       el('td', { text: formatNumber(i.m3, i.m3 % 1 === 0 ? 0 : 2) }),
       el('td', { text: formatNumber(i.m3PerDay, 2) }),
       el('td', { text: formatNumber(i.kWhPerDay, 1) })

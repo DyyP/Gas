@@ -12,7 +12,7 @@
  */
 
 const API_VERSION = 1;
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const TZ = 'Europe/Berlin';
 const MIN_DATE = '2000-01-01';
 const DEFAULT_MINUTES = 12 * 60; // Ablesung ohne Uhrzeit gilt als 12:00
@@ -335,39 +335,65 @@ function normalizeReadingInput_(input, meter) {
   };
 }
 
+const MAX_PER_DAY = 24; // Ablesungen je Tag und Zähler über die API (Schutz vor Vollschreiben)
+const MODEL_GAP_DAYS = 0.75; // Modell und Modell-Plausibilität: Zeiträume von mindestens 18 Stunden
+
+/** Zeitpunkt einer Ablesung für Meldungen. */
+function when_(x) {
+  return deDate_(x.date) + (x.minutes === null || x.minutes === undefined ? '' : ', ' + formatTime_(x.minutes) + ' Uhr');
+}
+
 /**
- * Entscheidet, ob eine neue Ablesung gespeichert wird. Ein Stand pro Tag und Zähler: gleicher Tag + gleicher
- * Wert = Duplikat (wiederholtes Senden ist damit immer sicher), anderer Wert = Konflikt.
- * ctx: { today, minDate, maxPerDay, expect?(before, r) → {mean, sd} } · Rückgabe { status: 'new' | 'duplicate' } oder wirft.
+ * Entscheidet, ob eine neue Ablesung gespeichert wird. Mehrere Stände pro Tag sind erlaubt, wenn sie eine Uhrzeit haben.
+ * Gleicher Tag + gleiche Uhrzeit + gleicher Wert = Duplikat (wiederholtes Senden ist damit immer sicher),
+ * gleiche Uhrzeit mit anderem Wert = Konflikt.
+ * ctx: { today, nowMinutes?, minDate, maxPerDay, expect?(before, r) → {mean, sd} }
+ * Rückgabe { status: 'new' | 'duplicate' } oder wirft.
  */
 function checkNewReading_(r, readings, ctx) {
   const same = readings.filter(x => x.meter === r.meter).sort((a, b) => a.t - b.t);
-  const sameDay = same.find(x => x.date === r.date);
-  if (sameDay) {
-    if (Math.abs(sameDay.value - r.value) < 0.0005) return { status: 'duplicate' };
+  const sameDay = same.filter(x => x.date === r.date);
+  const equal = x => Math.abs(x.value - r.value) < 0.0005;
+  // Ohne Uhrzeit genügt gleicher Tag + Wert; mit Uhrzeit muss auch die Minute stimmen
+  if (sameDay.some(x => equal(x) && (r.minutes === null || x.minutes === r.minutes))) return { status: 'duplicate' };
+  if (sameDay.length && r.minutes === null) {
     throw apiError_(
       'CONFLICT',
-      'Für den ' + deDate_(r.date) + ' gibt es schon den Stand ' + deNum_(sameDay.value, 3) + ' m³. Korrektur bitte im Sheet.',
-      { date: r.date, existing: sameDay.value }
+      'Für den ' + deDate_(r.date) + ' gibt es schon einen Stand (' + deNum_(sameDay[sameDay.length - 1].value, 3) + ' m³). Für einen weiteren bitte die Uhrzeit angeben.',
+      { date: r.date, existing: sameDay[sameDay.length - 1].value }
+    );
+  }
+  const sameTime = sameDay.find(x => Math.abs(x.t - r.t) < 1e-6);
+  if (sameTime) {
+    throw apiError_(
+      'CONFLICT',
+      'Für den ' + deDate_(r.date) + (sameTime.minutes === null ? ' (ohne Uhrzeit, gilt als 12:00)' : ', ' + formatTime_(sameTime.minutes) + ' Uhr') +
+        ' gibt es schon den Stand ' + deNum_(sameTime.value, 3) + ' m³. Korrektur bitte im Sheet.',
+      { date: r.date, existing: sameTime.value }
     );
   }
 
   const lower = ctx.minDate && ctx.minDate > MIN_DATE ? ctx.minDate : MIN_DATE;
   if (r.date < lower) throw apiError_('VALIDATION', 'Datum liegt vor dem ' + deDate_(lower));
   if (r.date > ctx.today) throw apiError_('VALIDATION', 'Datum liegt in der Zukunft');
+  // 10 Minuten Spielraum für abweichende Uhren
+  if (r.date === ctx.today && r.minutes !== null && ctx.nowMinutes !== undefined && r.minutes > ctx.nowMinutes + 10) {
+    throw apiError_('VALIDATION', 'Uhrzeit liegt in der Zukunft');
+  }
+  if (sameDay.length >= MAX_PER_DAY) throw apiError_('VALIDATION', 'Höchstens ' + MAX_PER_DAY + ' Ablesungen pro Tag');
 
   const before = same.filter(x => x.t < r.t).pop() || null;
   const after = same.find(x => x.t > r.t) || null;
   if (before && r.value < before.value) {
-    throw apiError_('VALIDATION', 'Stand ist kleiner als am ' + deDate_(before.date) + ' (' + deNum_(before.value, 3) + ' m³)');
+    throw apiError_('VALIDATION', 'Stand ist kleiner als am ' + when_(before) + ' (' + deNum_(before.value, 3) + ' m³)');
   }
   if (after && r.value > after.value) {
-    throw apiError_('VALIDATION', 'Stand ist größer als am ' + deDate_(after.date) + ' (' + deNum_(after.value, 3) + ' m³)');
+    throw apiError_('VALIDATION', 'Stand ist größer als am ' + when_(after) + ' (' + deNum_(after.value, 3) + ' m³)');
   }
 
   if (!r.confirmed && ctx.maxPerDay > 0) {
-    // Mindestens 1 Stunde Abstand, sonst wird die Rate bei Ablesungen um Mitternacht künstlich riesig
-    const rate = (dv, dt) => dv / Math.max(dt, 1 / 24);
+    // Mindestens ein ganzer Tag: Beim Aufheizen läuft in wenigen Stunden ein Großteil des Tagesverbrauchs durch
+    const rate = (dv, dt) => dv / Math.max(dt, 1);
     const checks = [];
     if (before) checks.push({ ref: before, perDay: rate(r.value - before.value, r.t - before.t) });
     if (after) checks.push({ ref: after, perDay: rate(after.value - r.value, after.t - r.t) });
@@ -375,40 +401,77 @@ function checkNewReading_(r, readings, ctx) {
       if (c.perDay > ctx.maxPerDay) {
         throw apiError_(
           'PLAUSIBILITY',
-          'Das wären ' + deNum_(c.perDay, 1) + ' m³ pro Tag seit dem ' + deDate_(c.ref.date) + ' – ungewöhnlich viel. Stimmt der Wert?',
+          'Das wären ' + deNum_(c.perDay, 1) + ' m³ pro Tag seit dem ' + when_(c.ref) + ' – ungewöhnlich viel. Stimmt der Wert?',
           { perDay: round_(c.perDay, 2), maxPerDay: ctx.maxPerDay, refDate: c.ref.date }
         );
       }
     }
-    // Mit Modell: Abweichung vom erwarteten Verbrauch seit der letzten Ablesung (mind. 2 m³ oder 3 σ)
-    const e = before && ctx.expect ? ctx.expect(before, r) : null;
-    const dv = before ? r.value - before.value : 0;
+    // Mit Modell: Abweichung vom erwarteten Verbrauch (mind. 2 m³ oder 3 σ) seit dem letzten Stand, der mindestens
+    // 18 Stunden zurückliegt – das Modell kennt nur Tagesmittel und kann einzelne Stunden nicht beurteilen
+    const ref = same.filter(x => r.t - x.t >= MODEL_GAP_DAYS).pop() || null;
+    const e = ref && ctx.expect ? ctx.expect(ref, r) : null;
+    const dv = ref ? r.value - ref.value : 0;
     if (e && Math.abs(dv - e.mean) > Math.max(3 * e.sd, 2)) {
       throw apiError_(
         'PLAUSIBILITY',
-        'Seit dem ' + deDate_(before.date) + ' wären etwa ' + deNum_(e.mean, 1) + ' m³ zu erwarten, eingegeben sind ' + deNum_(dv, 1) +
+        'Seit dem ' + when_(ref) + ' wären etwa ' + deNum_(e.mean, 1) + ' m³ zu erwarten, eingegeben sind ' + deNum_(dv, 1) +
           ' m³. Stimmt der Wert?',
-        { expected: round_(e.mean, 2), entered: round_(dv, 3), refDate: before.date }
+        { expected: round_(e.mean, 2), entered: round_(dv, 3), refDate: ref.date }
       );
     }
   }
   return { status: 'new' };
 }
 
-/** Sortiert je Zähler, entfernt doppelte Tage (erste Zeile zählt) und meldet sie. */
+/** Sortiert je Zähler nach Zeitpunkt; zwei Stände zum selben Zeitpunkt: die erste Zeile zählt, mit Hinweis. */
 function cleanReadings_(readings) {
   const hints = [];
   const sorted = readings.slice().sort((a, b) => (a.meter < b.meter ? -1 : a.meter > b.meter ? 1 : a.t - b.t || a.row - b.row));
   const out = [];
   for (const r of sorted) {
     const prev = out[out.length - 1];
-    if (prev && prev.meter === r.meter && prev.date === r.date) {
-      hints.push({ level: 'warn', text: 'Ablesungen Zeile ' + prev.row + ' und ' + r.row + ': zwei Stände am ' + deDate_(r.date) + ' – nur Zeile ' + prev.row + ' zählt.' });
+    if (prev && prev.meter === r.meter && Math.abs(prev.t - r.t) < 1e-6) {
+      hints.push({
+        level: 'warn',
+        text: 'Ablesungen Zeile ' + prev.row + ' und ' + r.row + ': zwei Stände am ' + deDate_(r.date) +
+          (prev.minutes === null || r.minutes === null ? ' ohne unterschiedliche Uhrzeit (leer gilt als 12:00)' : ' um ' + formatTime_(r.minutes) + ' Uhr') +
+          ' – nur Zeile ' + prev.row + ' zählt. Bitte die Uhrzeit eintragen.',
+      });
       continue;
     }
     out.push(r);
   }
   return { readings: out, hints: hints };
+}
+
+/**
+ * Zeiträume fürs Modell: der letzte Stand jedes Tages, mindestens 18 Stunden nach dem vorigen verwendeten. Das Modell
+ * kennt nur Tagesmittel der Temperatur – der Tagesgang (morgens viel, nachts wenig) sähe sonst wie Zufall aus und
+ * machte die Prognose unsicherer. Kein Verbrauch geht verloren: Ausgelassene Stände stecken im nächsten Zeitraum.
+ * Bei höchstens einer Ablesung pro Tag (≥ 18 h Abstand) sind es genau die Ablesezeiträume.
+ */
+function modelPairs_(pairs) {
+  const out = [];
+  for (let i = 0; i < pairs.length; ) {
+    // Zusammenhängende Kette (Zählerwechsel und rückläufige Stände trennen)
+    let end = i + 1;
+    while (end < pairs.length && pairs[end].a === pairs[end - 1].b) end++;
+    const nodes = [pairs[i].a].concat(pairs.slice(i, end).map(p => p.b));
+    let anchor = -1;
+    for (let k = 0; k < nodes.length; k++) {
+      if (k + 1 < nodes.length && nodes[k + 1].date === nodes[k].date) continue; // nicht der letzte des Tages
+      if (anchor < 0) {
+        anchor = k;
+        continue;
+      }
+      if (nodes[k].t - nodes[anchor].t < MODEL_GAP_DAYS) continue;
+      const excluded = nodes.slice(anchor + 1, k + 1).some(x => x.exclude === true);
+      out.push({ a: nodes[anchor], b: excluded ? Object.assign({}, nodes[k], { exclude: true }) : nodes[k], dv: round_(nodes[k].value - nodes[anchor].value, 3) });
+      anchor = k;
+    }
+    i = end;
+  }
+  return out;
 }
 
 /**
@@ -424,7 +487,7 @@ function readingPairs_(readings) {
     if (a.meter !== b.meter) continue;
     const dv = round_(b.value - a.value, 3);
     if (dv < 0) {
-      hints.push({ level: 'warn', text: 'Ablesungen Zeile ' + b.row + ': Stand am ' + deDate_(b.date) + ' ist kleiner als am ' + deDate_(a.date) + ' – Zeitraum wird ignoriert.' });
+      hints.push({ level: 'warn', text: 'Ablesungen Zeile ' + b.row + ': Stand am ' + when_(b) + ' ist kleiner als am ' + when_(a) + ' – Zeitraum wird ignoriert.' });
       continue;
     }
     pairs.push({ a: a, b: b, dv: dv });
@@ -455,6 +518,8 @@ function buildIntervals_(pairs, conversions, placeholder, temps) {
       return {
         from: p.a.date,
         to: p.b.date,
+        fromTime: p.a.minutes === null ? null : formatTime_(p.a.minutes),
+        toTime: p.b.minutes === null ? null : formatTime_(p.b.minutes),
         meter: p.b.meter,
         days: round_(days, 3),
         m3: p.dv,
@@ -864,9 +929,11 @@ function computeAll_(input) {
     const n = dailyNormals_(input.weather, fromYear, lastFullYear, theta);
     return Object.keys(n).filter(k => k !== '02-29').reduce((sum, k) => sum + n[k], 0);
   };
-  const model = fitModel_(input.pairs, temps, s, yearNormal);
+  // Modell: letzter Stand je Tag · Tageswerte und Kosten: alle Stände
+  const forModel = modelPairs_(input.pairs);
+  const model = fitModel_(forModel, temps, s, yearNormal);
   const heizgrenze = model ? model.theta : s.Heizgrenze_C;
-  const season = seasonModel_(input.pairs, temps, model, to, s, yearNormal);
+  const season = seasonModel_(forModel, temps, model, to, s, yearNormal);
   const dist = distributeReadings_(input.pairs, temps, heizgrenze, model);
   hints.push.apply(hints, dist.hints);
   const normals = dailyNormals_(input.weather, fromYear, lastFullYear, heizgrenze);
@@ -1750,7 +1817,7 @@ function readInputs_(ss) {
   };
 }
 
-/** Rechnet aus den Eingaben. Rückgabe { s, today, readings, intervals, result, hints, weatherLast, conversions, placeholder }. */
+/** Rechnet aus den Eingaben. Rückgabe { s, today, nowMinutes, readings, intervals, result, hints, weatherLast, conversions, placeholder }. */
 function computeFromInputs_(inp) {
   const today = Utilities.formatDate(now_(), TZ, 'yyyy-MM-dd');
   const s = inp.settings.values;
@@ -1797,7 +1864,7 @@ function computeFromInputs_(inp) {
     hints.push({ level: 'info', text: 'Keine Abrechnungsperiode für heute – im Tab „Perioden“ eine neue anlegen.' });
   }
   return {
-    s: s, today: today, readings: cleaned.readings, intervals: intervals, result: result, hints: hints, weatherLast: last,
+    s: s, today: today, nowMinutes: Math.round((nowT - dayNumber_(today)) * 1440), readings: cleaned.readings, intervals: intervals, result: result, hints: hints, weatherLast: last,
     conversions: inp.conversions.rows, placeholder: placeholder, insights: insights,
   };
 }
@@ -1936,6 +2003,7 @@ function addReadingAction_(ss, input) {
     const before = computeFromInputs_(inp);
     const res = checkNewReading_(r, inp.readings.readings, {
       today: before.today,
+      nowMinutes: before.nowMinutes,
       minDate: s.Mindestdatum,
       maxPerDay: s.Plausi_max_m3_pro_Tag,
       expect: modelExpectation_(before.result),

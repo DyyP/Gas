@@ -56,9 +56,15 @@
 
       <form id="readingForm" class="card" novalidate>
         <h2>Neue Ablesung</h2>
-        <label>Datum
-          <input id="date" type="date" required>
-        </label>
+        <div class="when">
+          <label>Datum
+            <input id="date" type="date" required>
+          </label>
+          <label>Uhrzeit
+            <input id="time" type="time">
+          </label>
+        </div>
+        <p id="timeHint" class="muted small-text" hidden></p>
         <label>Zählerstand (m³)
           <input id="value" inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="z. B. 2309,567" required>
         </label>

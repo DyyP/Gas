@@ -28,9 +28,9 @@ function setupWith({ now = '2026-11-05T17:00:00Z', to = '2026-11-03' } = {}) {
   return { b, o, last: rows[rows.length - 1] };
 }
 
-test('Übersicht: Schema 5, Insights, Monate mit Normal-Erwartung, Zeiträume mit Temperatur', () => {
+test('Übersicht: Schema 6, Insights, Monate mit Normal-Erwartung, Zeiträume mit Temperatur', () => {
   const { o } = setupWith();
-  assert.equal(o.schema, 5);
+  assert.equal(o.schema, 6);
   assert.ok(o.insights);
   assert.ok(o.months.every(m => typeof m.kWhNormal === 'number'));
   // Wetter der Attrappe ist jedes Jahr gleich → Verbrauch ≈ Normal-Erwartung

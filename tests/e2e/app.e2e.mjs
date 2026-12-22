@@ -49,18 +49,19 @@ function mockServer() {
     return cols;
   };
   m.overview = () => {
-    const sorted = m.readings.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+    const at = r => `${r.date}T${r.time || '12:00'}`;
+    const sorted = m.readings.slice().sort((a, b) => (at(a) < at(b) ? -1 : 1));
     const last = sorted.at(-1) || null;
     const intervals = [];
     for (let i = 1; i < sorted.length; i++) {
       const a = sorted[i - 1];
       const b = sorted[i];
-      const days = (Date.parse(b.date) - Date.parse(a.date)) / 864e5;
+      const days = (Date.parse(`${at(b)}:00Z`) - Date.parse(`${at(a)}:00Z`)) / 864e5;
       const m3 = b.value - a.value;
-      intervals.unshift({ from: a.date, to: b.date, days, m3, m3PerDay: m3 / days, kWh: m3 * 10.8, kWhPerDay: (m3 * 10.8) / days, meter: '', excluded: false, conversion: 'Platzhalter', tmean: 12.5 - (m3 * 10.8) / days / 3.855 });
+      intervals.unshift({ from: a.date, to: b.date, fromTime: a.time, toTime: b.time, days, m3, m3PerDay: m3 / days, kWh: m3 * 10.8, kWhPerDay: (m3 * 10.8) / days, meter: '', excluded: false, conversion: 'Platzhalter', tmean: 12.5 - (m3 * 10.8) / days / 3.855 });
     }
     return {
-      generatedAt: new Date().toISOString(), today: new Date().toISOString().slice(0, 10), api: 1, schema: 5,
+      generatedAt: new Date().toISOString(), today: new Date().toISOString().slice(0, 10), api: 1, schema: 6,
       settings: { minDate: '2025-11-01', maxPerDay: 20, meter: '' },
       last: last && { date: last.date, time: last.time, value: last.value, meter: '' },
       readingsCount: m.readings.length, intervals,
@@ -119,7 +120,7 @@ function mockServer() {
     if (body.key !== KEY) return { ok: false, v: 1, error: { code: 'AUTH', message: 'Falscher Schlüssel' } };
     if (body.action === 'overview') return { ok: true, v: 1, data: { overview: m.overview() } };
     const r = body.reading;
-    if (m.readings.some(x => x.date === r.date && x.value === r.value)) return { ok: true, v: 1, data: { saved: 'duplicate', overview: m.overview() } };
+    if (m.readings.some(x => x.date === r.date && x.time === r.time && x.value === r.value)) return { ok: true, v: 1, data: { saved: 'duplicate', overview: m.overview() } };
     const last = m.readings.at(-1);
     if (last && !r.confirmed && r.value - last.value > 1000) {
       return { ok: false, v: 1, error: { code: 'PLAUSIBILITY', message: 'Server: ungewöhnlich viel – stimmt der Wert?' } };
@@ -183,6 +184,69 @@ test('Online speichern: Komma-Eingabe, Uhrzeit heute, Anzeige aktualisiert', asy
   assert.match(await page.textContent('#lastText'), /2\.309,500 m³/);
   assert.equal(await page.inputValue('#value'), '');
   assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test('Mehrere Ablesungen pro Tag: Uhrzeit läuft mit, ist änderbar, bei Nachträgen freiwillig oder nötig', async () => {
+  const { context, page, mock, problems } = await openApp();
+  await page.clock.install({ time: new Date('2026-12-22T18:30:00+01:00') });
+  mock.readings.push({ id: 'm0000001', date: '2026-12-20', time: null, value: 2400 });
+  await page.reload();
+  await page.locator('#lastText', { hasText: '2.400,000' }).waitFor();
+  assert.equal(await page.inputValue('#date'), '2026-12-22');
+  assert.equal(await page.inputValue('#time'), '18:30');
+  await page.clock.runFor(120000);
+  assert.equal(await page.inputValue('#time'), '18:32', 'Uhrzeit läuft mit');
+  const save = async v => {
+    await page.fill('#value', v);
+    await page.click('#saveBtn');
+  };
+  // Erst der Wert von heute früh, dann der von jetzt
+  await page.fill('#time', '07:15');
+  await page.clock.runFor(60000);
+  assert.equal(await page.inputValue('#time'), '07:15', 'eigene Uhrzeit bleibt stehen');
+  await save('2405,2');
+  await msg(page).filter({ hasText: 'Gespeichert ✓' }).waitFor();
+  assert.equal(await page.inputValue('#time'), '18:33', 'danach wieder „jetzt“');
+  await save('2407');
+  await page.waitForFunction(() => document.querySelector('#lastText').textContent.includes('2.407,000'));
+  const sent = mock.calls.filter(c => c.action === 'addReading').map(c => [c.reading.date, c.reading.time, c.reading.value]);
+  assert.deepEqual(sent, [['2026-12-22', '07:15', 2405.2], ['2026-12-22', '18:33', 2407]]);
+  // Uhrzeit in der Zukunft: Meldung ohne Anfrage
+  await page.fill('#time', '20:00');
+  await save('2408');
+  await msg(page).filter({ hasText: 'Uhrzeit liegt in der Zukunft' }).waitFor();
+  // Nachtrag: Uhrzeit freiwillig – außer an einem Tag, der schon einen Stand hat
+  await page.fill('#time', '');
+  await page.fill('#date', '2026-12-21');
+  assert.match(await page.textContent('#timeHint'), /freiwillig/);
+  assert.equal(await page.inputValue('#time'), '');
+  await page.fill('#date', '2026-12-20');
+  assert.match(await page.textContent('#timeHint'), /schon einen Stand/);
+  await save('2401');
+  await msg(page).filter({ hasText: 'bitte die Uhrzeit angeben' }).waitFor();
+  await page.fill('#time', '21:00');
+  await save('2401');
+  await msg(page).filter({ hasText: 'Gespeichert ✓' }).waitFor();
+  assert.equal(mock.calls.filter(c => c.action === 'addReading').length, 3);
+  // Tabelle: Zeitraum innerhalb eines Tages mit Uhrzeit und Stunden
+  await page.click('#tab-analyse');
+  await page.click('#view-analyse summary >> text=Zeiträume');
+  const first = await page.textContent('#intervalRows tr:first-child');
+  assert.match(first, /22\.12\. 07:15–18:33.*11 h/);
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test('Skript im Sheet noch ohne Mehrfach-Ablesungen: Hinweis, Analyse bleibt nutzbar', async () => {
+  const { context, page, mock } = await openApp();
+  const orig = mock.overview;
+  mock.overview = () => ({ ...orig(), schema: 5 });
+  await page.reload();
+  await page.click('#tab-prognose');
+  await page.locator('#hintsList', { hasText: 'Mehrere Ablesungen pro Tag gehen erst nach dem Update' }).waitFor();
+  await page.click('#tab-analyse');
+  await page.locator('#aMonths').waitFor();
   await context.close();
 });
 
@@ -443,12 +507,14 @@ test('Schmale Bildschirme (iPhone SE 320 px, iPhone 11 Pro 375 px): nichts ragt 
     mock.estimate = true;
     [['2025-11-01', 1865], ['2025-11-03', 1879], ['2025-11-10', 1910], ['2025-11-20', 1950], ['2025-12-01', 2010]].forEach(([date, value], i) =>
       mock.readings.push({ id: `b000000${i}`, date, time: null, value }));
+    mock.readings.push({ id: 'b0000009', date: '2025-12-01', time: '19:30', value: 2012 }, { id: 'b0000010', date: '2025-12-02', time: '07:10', value: 2013 });
     await page.setViewportSize({ width, height: 800 });
     for (const view of ['erfassen', 'prognose', 'analyse', 'einstellungen']) {
       await page.goto(`${base}#${view}`);
       await page.reload();
       await page.locator(`#view-${view}`).waitFor();
       await page.waitForTimeout(150);
+      if (view === 'analyse') for (const s of await page.locator('#view-analyse summary').all()) await s.click(); // Tabellen offen
       const w = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(w <= width, `${view} bei ${width} px: Seite ist ${w} px breit`);
     }

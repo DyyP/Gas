@@ -7,7 +7,7 @@ und am PC im Browser. Kostenlos, kein eigener Server:
 App (GitHub Pages, Ordner docs/)  ──POST──►  Google Apps Script (Web-App)  ──►  Google Sheet „GasWerte“
 ```
 
-**Stand: V1 / Meilenstein M5** – Ablesungen erfassen (auch offline), Tagesmitteltemperatur der DWD-Station Mannheim
+**Stand: V1 / Meilenstein M6** – Ablesungen erfassen (auch offline, auch mehrere pro Tag), Tagesmitteltemperatur der DWD-Station Mannheim
 (täglich automatisch, Historie ab 2020), Verbrauchsmodell mit Heizgrenze aus deinen Daten, Verbrauch modellgewichtet auf
 Tage verteilt, kWh und Kosten taggenau, **Prognose bis Periodenende** (Nachzahlung/Guthaben mit 80-%-Bereich, als
 Verlaufsdiagramm) wahlweise **langfristig oder „wie diese Saison“**, **Abschlagsempfehlung**, Ampel zur
@@ -112,6 +112,7 @@ Fehlende Tage (z. B. heute) werden vorläufig fortgeschrieben bzw. interpoliert 
 - [ ] Apps Script → **Trigger** (Wecker-Symbol): genau ein Trigger `taeglich`, täglich 13–14 Uhr
 - [ ] App → Erfassen: Live-Zähler zählt weiter (alle 10 s), Vergleich mit dem echten Zähler passt im Rahmen von ±
 - [ ] App → Prognose: Ampel, Abrechnungszeiträume mit Saldo/Prognose/Empfehlung und Diagramm
+- [ ] App → Erfassen: zwei Stände am selben Tag mit verschiedener Uhrzeit speichern → zwei Zeilen im Sheet
 - [ ] App → Erfassen: „Letzte 4 Wochen“ unter dem Formular, Antippen wechselt m³ ↔ kWh
 - [ ] App → Prognose: Umschalter „Langfristig | Diese Saison“ bei der laufenden Periode
 - [ ] App → Analyse: vier Karten, Heizkalender mit Vergleichssaison (Auswahl), Antippen zeigt Details; Tabellen aufklappbar
@@ -157,7 +158,7 @@ node tools/render-icons.mjs        # Icons aus tools/assets/icon.svg
 
 - **Modell:** Verbrauch je Ablesezeitraum = a × Heizgradtage + b × Tage (gewichtet nach Länge, b ≥ 0). Die Heizgrenze
   (10–18 °C) wird aus deinen Ablesungen geschätzt (Einstellung `Heizgrenze_aus_Daten`). Zeilen mit
-  Modell = „ausschließen“ zählen nicht.
+  Modell = „ausschließen“ zählen nicht. Bei mehreren Ablesungen pro Tag zählt fürs Modell der letzte Stand des Tages.
 - **Prognose:** 4.000 Durchläufe je Periode mit zufälligen Modellparametern, zufälliger Tagesstreuung, dem Wetter eines
   zufälligen Jahres seit 2020 für die Zukunft und ±3 % Unsicherheit der Umrechnung (bis die Rechnung da ist).
   Angezeigt werden der Median und der Bereich, in dem das Ergebnis mit 80 % Wahrscheinlichkeit liegt.

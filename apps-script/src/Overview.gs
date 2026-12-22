@@ -15,7 +15,7 @@ function readInputs_(ss) {
   };
 }
 
-/** Rechnet aus den Eingaben. Rückgabe { s, today, readings, intervals, result, hints, weatherLast, conversions, placeholder }. */
+/** Rechnet aus den Eingaben. Rückgabe { s, today, nowMinutes, readings, intervals, result, hints, weatherLast, conversions, placeholder }. */
 function computeFromInputs_(inp) {
   const today = Utilities.formatDate(now_(), TZ, 'yyyy-MM-dd');
   const s = inp.settings.values;
@@ -62,7 +62,7 @@ function computeFromInputs_(inp) {
     hints.push({ level: 'info', text: 'Keine Abrechnungsperiode für heute – im Tab „Perioden“ eine neue anlegen.' });
   }
   return {
-    s: s, today: today, readings: cleaned.readings, intervals: intervals, result: result, hints: hints, weatherLast: last,
+    s: s, today: today, nowMinutes: Math.round((nowT - dayNumber_(today)) * 1440), readings: cleaned.readings, intervals: intervals, result: result, hints: hints, weatherLast: last,
     conversions: inp.conversions.rows, placeholder: placeholder, insights: insights,
   };
 }

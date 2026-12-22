@@ -177,9 +177,11 @@ function computeAll_(input) {
     const n = dailyNormals_(input.weather, fromYear, lastFullYear, theta);
     return Object.keys(n).filter(k => k !== '02-29').reduce((sum, k) => sum + n[k], 0);
   };
-  const model = fitModel_(input.pairs, temps, s, yearNormal);
+  // Modell: letzter Stand je Tag · Tageswerte und Kosten: alle Stände
+  const forModel = modelPairs_(input.pairs);
+  const model = fitModel_(forModel, temps, s, yearNormal);
   const heizgrenze = model ? model.theta : s.Heizgrenze_C;
-  const season = seasonModel_(input.pairs, temps, model, to, s, yearNormal);
+  const season = seasonModel_(forModel, temps, model, to, s, yearNormal);
   const dist = distributeReadings_(input.pairs, temps, heizgrenze, model);
   hints.push.apply(hints, dist.hints);
   const normals = dailyNormals_(input.weather, fromYear, lastFullYear, heizgrenze);

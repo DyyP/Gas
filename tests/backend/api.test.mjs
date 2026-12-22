@@ -81,7 +81,7 @@ test('Unbekannte Aktion', () => {
   assert.equal(b.post({ v: 1, key: b.key, action: 'deleteAll' }).error.code, 'BAD_REQUEST');
 });
 
-test('addReading: speichert als echtes Datum + Text-Uhrzeit, gleicher Tag + Wert = Duplikat', () => {
+test('addReading: speichert als echtes Datum + Text-Uhrzeit, gleicher Tag + Uhrzeit + Wert = Duplikat', () => {
   const b = ready();
   const r1 = b.post({ v: 1, key: b.key, action: 'addReading', reading: reading() });
   assert.equal(r1.ok, true);
@@ -103,7 +103,7 @@ test('addReading: speichert als echtes Datum + Text-Uhrzeit, gleicher Tag + Wert
   assert.equal(s.rows().length, 1);
 });
 
-test('addReading: anderer Wert am selben Tag = Konflikt', () => {
+test('addReading: anderer Wert zur selben Uhrzeit = Konflikt', () => {
   const b = ready();
   b.post({ v: 1, key: b.key, action: 'addReading', reading: reading() });
   const c1 = b.post({ v: 1, key: b.key, action: 'addReading', reading: reading({ id: 'a1b2c3d4-0000-4000-8000-000000000009', value: 2311 }) });
@@ -152,7 +152,7 @@ test('addReading: Monotonie auch beim Nachtragen, Sortierung', () => {
 });
 
 test('addReading: Plausibilität fragt nach, confirmed speichert', () => {
-  const b = ready();
+  const b = ready({ now: '2026-11-08T19:00:00Z' });
   const send = over => b.post({ v: 1, key: b.key, action: 'addReading', reading: reading({ id: '', ...over }) });
   send({ date: '2026-11-01', time: '12:00', value: 2309 });
   const p = send({ date: '2026-11-08', time: '12:00', value: 23095 }); // Komma vergessen
