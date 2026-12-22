@@ -154,6 +154,26 @@ async function openApp({ key = KEY, fixedClock = true } = {}) {
   return { context, page, mock, problems };
 }
 
+/** Eigener Server und Browser-Kontext mit Service Worker; wird auch nach einem Fehlschlag geschlossen (sonst endet der Lauf nie). */
+async function withServiceWorker(t, overrides) {
+  const srv = await startServer(0, { apiUrl: API, overrides });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });
+  const stop = () => new Promise(r => {
+    srv.close(r);
+    srv.closeAllConnections();
+  });
+  t.after(async () => {
+    await context.close();
+    await stop();
+  });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${srv.address().port}/`);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  return { page, stop };
+}
+/** Module geladen und App gestartet – vor den 8 s der Notbremse, damit sie keinen Fehler verdeckt. */
+const started = page => page.waitForFunction(() => window.gasStarted === true, null, { timeout: 6000 });
+
 const msg = page => page.locator('#msg');
 /** Text eines Elements; geschützte Leerzeichen (in Hervorhebungen) als normale. */
 const text = async (page, sel) => (await page.textContent(sel)).replace(/\u00a0/g, ' ');
@@ -664,29 +684,17 @@ test('Notbremse: startet die App nicht, lädt sie einmal neu; klappt es dann noc
   await context.close();
 });
 
-test('Service Worker: App öffnet ohne Netz (Server weg) aus dem Cache', async () => {
-  const offlineServer = await startServer(0, { apiUrl: API });
-  const url = `http://127.0.0.1:${offlineServer.address().port}/`;
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });
-  const page = await context.newPage();
-  await page.goto(url);
-  await page.evaluate(() => navigator.serviceWorker.ready);
-  await page.waitForFunction(() => caches.keys().then(k => k.some(n => n.startsWith('gas-shell-'))));
-  await new Promise(r => offlineServer.close(r));
-  offlineServer.closeAllConnections?.();
+test('Service Worker: App öffnet ohne Netz (Server weg) aus dem Cache', async t => {
+  const { page, stop } = await withServiceWorker(t);
+  await stop();
   await page.reload();
-  await page.locator('#readingForm').waitFor();
+  await started(page);
   assert.equal(await page.title(), 'Gaszähler');
-  await context.close();
 });
 
-test('Service Worker: liefert der Server noch eine alte Datei, bleibt die bisherige Version aktiv; danach klappt das Update', async () => {
+test('Service Worker: liefert der Server noch eine alte Datei, bleibt die bisherige Version aktiv; danach klappt das Update', async t => {
   const overrides = {};
-  const srv = await startServer(0, { apiUrl: API, overrides });
-  const context = await browser.newContext({ serviceWorkers: 'allow' });
-  const page = await context.newPage();
-  await page.goto(`http://127.0.0.1:${srv.address().port}/`);
-  await page.evaluate(() => navigator.serviceWorker.ready);
+  const { page } = await withServiceWorker(t, overrides);
   const names = () => page.evaluate(() => caches.keys().then(async ks => {
     const full = [];
     for (const k of ks) if ((await (await caches.open(k)).keys()).length) full.push(k);
@@ -707,9 +715,5 @@ test('Service Worker: liefert der Server noch eine alte Datei, bleibt die bisher
   // Beschädigter Zwischenspeicher: Seite und Dateien kommen wieder vom Server
   await page.evaluate(() => caches.delete('gas-shell-neu'));
   await page.reload();
-  await page.locator('#readingForm').waitFor();
-  assert.equal(await page.evaluate(() => window.gasStarted), true);
-  await context.close();
-  await new Promise(r => srv.close(r));
-  srv.closeAllConnections?.();
+  await started(page);
 });
